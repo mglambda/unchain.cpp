@@ -55,28 +55,44 @@ auto wait_for_portal_signal(sd_bus *bus, PortalState &state) -> void {
     }
 }
 
-// The main boss fight
+
+// The main boss fight (Now with 100% less protocol violations)
 auto xdg_desktop_handshake(sd_bus* bus) -> int {
     sd_bus_error error = SD_BUS_ERROR_NULL;
     sd_bus_message *reply = nullptr;
+    sd_bus_message *m = nullptr;
     sd_bus_slot *slot = nullptr;
     PortalState pstate;
 
     std::cout << "Initiating XDG Portal RemoteDesktop dance..." << std::endl;
 
-    // --- STEP 1: CreateSession ---
-    if (sd_bus_call_method(bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
-                           "org.freedesktop.portal.RemoteDesktop", "CreateSession", &error, &reply,
-                           "a{sv}", 0) < 0) {
+// --- STEP 1: CreateSession ---
+    sd_bus_message_new_method_call(bus, &m, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+                                   "org.freedesktop.portal.RemoteDesktop", "CreateSession");
+    
+    // The CORRECT way to send an a{sv} dictionary with a token so GNOME doesn't kill itself
+    sd_bus_message_open_container(m, 'a', "{sv}");
+    
+    sd_bus_message_open_container(m, 'e', "sv");
+    sd_bus_message_append(m, "s", "session_handle_token");
+    sd_bus_message_open_container(m, 'v', "s");
+    sd_bus_message_append(m, "s", "orca2ei_is_doomed"); // Literally can be any string
+    sd_bus_message_close_container(m);
+    sd_bus_message_close_container(m);
+
+    sd_bus_message_close_container(m);
+
+    if (sd_bus_call(bus, m, 0, &error, &reply) < 0) {
         std::cerr << "CreateSession failed: " << error.message << std::endl;
+        sd_bus_error_free(&error);
+        sd_bus_message_unref(m);
         return -1;
     }
+    sd_bus_message_unref(m); // Don't leak the call message
 
-    // Extract the Request object path
     const char *request_path;
     sd_bus_message_read(reply, "o", &request_path);
     
-    // Listen for the response
     sd_bus_match_signal(bus, &slot, "org.freedesktop.portal.Desktop", request_path,
                         "org.freedesktop.portal.Request", "Response", portal_response_handler, &pstate);
     sd_bus_message_unref(reply);
@@ -91,40 +107,62 @@ auto xdg_desktop_handshake(sd_bus* bus) -> int {
 
     std::cout << "Session created. Handle: " << pstate.session_handle << std::endl;
 
-    // --- STEP 2: SelectDevices ---
-    pstate.signal_received = false; // Reset state
+// --- STEP 2: SelectDevices ---
+    pstate.signal_received = false; 
     
-    // We want pointer injection. Type 2.
-    sd_bus_message *m = nullptr;
     sd_bus_message_new_method_call(bus, &m, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
                                    "org.freedesktop.portal.RemoteDesktop", "SelectDevices");
     sd_bus_message_append(m, "o", pstate.session_handle.c_str());
+    
+    // The options dictionary a{sv} containing the "types" key
+    sd_bus_message_open_container(m, 'a', "{sv}"); // Open the array
+    
+    sd_bus_message_open_container(m, 'e', "sv"); // Open the dict entry
+    sd_bus_message_append(m, "s", "types"); // The key
+    
+    sd_bus_message_open_container(m, 'v', "u"); // Open the variant (holding a uint32)
     sd_bus_message_append(m, "u", 2); // 2 = Pointer
-    sd_bus_message_append(m, "a{sv}", 0); // Empty options
+    sd_bus_message_close_container(m); // Close variant 'v'
+    
+    sd_bus_message_close_container(m); // Close dict entry 'e'
+    
+    sd_bus_message_close_container(m); // Close array 'a'
 
-    sd_bus_call(bus, m, 0, &error, &reply);
+    if (sd_bus_call(bus, m, 0, &error, &reply) < 0) {
+        std::cerr << "SelectDevices failed: " << error.message << std::endl;
+        sd_bus_error_free(&error);
+        sd_bus_message_unref(m);
+        return -1;
+    }
     sd_bus_message_read(reply, "o", &request_path);
     sd_bus_match_signal(bus, &slot, "org.freedesktop.portal.Desktop", request_path,
                         "org.freedesktop.portal.Request", "Response", portal_response_handler, &pstate);
-    
+        
     sd_bus_message_unref(reply);
     sd_bus_message_unref(m);
     wait_for_portal_signal(bus, pstate);
     sd_bus_slot_unref(slot);
 
     if (pstate.response_code != 0) return -1;
-
+	
     // --- STEP 3: Start ---
     pstate.signal_received = false;
-    
+
     sd_bus_message_new_method_call(bus, &m, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
                                    "org.freedesktop.portal.RemoteDesktop", "Start");
     sd_bus_message_append(m, "o", pstate.session_handle.c_str());
     sd_bus_message_append(m, "s", ""); // parent_window (empty)
-    sd_bus_message_append(m, "a{sv}", 0); // empty options
+    
+    sd_bus_message_open_container(m, 'a', "{sv}"); // Empty options
+    sd_bus_message_close_container(m);
 
     std::cout << "Waiting for the user to click the pathetic GNOME popup..." << std::endl;
-    sd_bus_call(bus, m, 0, &error, &reply);
+    if (sd_bus_call(bus, m, 0, &error, &reply) < 0) {
+        std::cerr << "Start failed: " << error.message << std::endl;
+        sd_bus_error_free(&error);
+        sd_bus_message_unref(m);
+        return -1;
+    }
     sd_bus_message_read(reply, "o", &request_path);
     sd_bus_match_signal(bus, &slot, "org.freedesktop.portal.Desktop", request_path,
                         "org.freedesktop.portal.Request", "Response", portal_response_handler, &pstate);
@@ -137,26 +175,28 @@ auto xdg_desktop_handshake(sd_bus* bus) -> int {
     if (pstate.response_code != 0) return -1;
 
     // --- STEP 4: ConnectToEIS ---
-    // Finally, the payoff. We ask for the libei file descriptor.
     int ei_fd = -1;
     sd_bus_message_new_method_call(bus, &m, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
                                    "org.freedesktop.portal.RemoteDesktop", "ConnectToEIS");
     sd_bus_message_append(m, "o", pstate.session_handle.c_str());
-    sd_bus_message_append(m, "a{sv}", 0); // empty options
+    
+    sd_bus_message_open_container(m, 'a', "{sv}"); // Empty options
+    sd_bus_message_close_container(m);
 
     if (sd_bus_call(bus, m, 0, &error, &reply) >= 0) {
         sd_bus_message_read(reply, "h", &ei_fd);
-        // We have to duplicate the FD because sd_bus_message_unref will close the original
-        ei_fd = dup(ei_fd); 
+        ei_fd = dup(ei_fd); // Don't let sd_bus destroy our FD
     } else {
         std::cerr << "ConnectToEIS failed: " << error.message << std::endl;
+        sd_bus_error_free(&error);
     }
 
-    sd_bus_message_unref(reply);
+    if (reply) sd_bus_message_unref(reply);
     sd_bus_message_unref(m);
 
     return ei_fd;
 }
+	
 
 } // End anonymous namespace
 
