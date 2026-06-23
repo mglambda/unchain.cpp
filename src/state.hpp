@@ -1,7 +1,7 @@
 #pragma once
 
 #include <systemd/sd-bus.h>
-#include <ei.h>
+#include <libei.h>
 #include <poll.h>
 #include <array>
 #include <stdexcept>

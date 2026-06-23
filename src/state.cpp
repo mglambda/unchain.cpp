@@ -1,8 +1,50 @@
 #include "state.hpp"
 #include <cstdlib>
+#include <iostream>
 
-// Constructor and Destructor stay the same because they don't return anything.
-// [...]
+State::State() {
+    // 1. Initialize libei
+    ei_ctx = ei_new_sender(nullptr);
+    if (!ei_ctx) {
+        throw std::runtime_error("Failed to allocate libei context.");
+    }
+
+    const char* socket_path = std::getenv("LIBEI_SOCKET");
+    if (!socket_path) {
+        // Clean up before throwing so we don't leak memory
+        ei_unref(ei_ctx);
+        throw std::runtime_error("LIBEI_SOCKET environment variable is missing.");
+    }
+
+    if (ei_setup_backend_socket(ei_ctx, socket_path) < 0) {
+        ei_unref(ei_ctx);
+        throw std::runtime_error("Failed to connect to the libei socket.");
+    }
+
+    // 2. Initialize DBus
+    if (sd_bus_default_user(&bus) < 0) {
+        ei_unref(ei_ctx); // Cleanup previous step
+        throw std::runtime_error("Failed to connect to the DBus session bus.");
+    }
+}
+
+// Move semantics because C++ demands manual labor
+State::State(State&& other) noexcept {
+    ei_ctx = other.ei_ctx;
+    pointer_device = other.pointer_device;
+    bus = other.bus;
+
+    other.ei_ctx = nullptr;
+    other.pointer_device = nullptr;
+    other.bus = nullptr;
+}
+
+State::~State() {
+    if (pointer_device) ei_device_unref(pointer_device);
+    if (ei_ctx) ei_unref(ei_ctx);
+    if (bus) sd_bus_flush_close_unref(bus);
+}
+
 
 // Move Assignment Operator with trailing return type
 auto State::operator=(State&& other) noexcept -> State& {
@@ -73,3 +115,4 @@ auto State::wait_for_device() -> void {
         }
     }
 }
+
