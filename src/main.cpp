@@ -19,7 +19,7 @@ int main() {
             }
 
             auto libei_idx = static_cast<size_t>(State::PollIndex::Libei);
-            auto dbus_idx = static_cast<size_t>(State::PollIndex::DBus);
+            auto dbus_idx = static_cast<size_t>(State::PollIndex::SessionBus);
 
             // 1. Handle libei background events (keepalives, disconnects, etc.)
             if (fds[libei_idx].revents & POLLIN) {
@@ -33,7 +33,7 @@ int main() {
 
             // 2. Handle DBus events (where you will intercept Orca)
             if (fds[dbus_idx].revents & POLLIN) {
-                sd_bus_process(state.bus, nullptr);
+                sd_bus_process(state.session_bus, nullptr);
                 // TODO: Read the DBus message, extract X/Y, trigger libei click.
             }
         }

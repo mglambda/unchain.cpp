@@ -207,7 +207,7 @@ State::State() {
     ei_ctx = ei_new_sender(nullptr);
     if (!ei_ctx) throw std::runtime_error("Failed to allocate libei context.");
 
-    if (sd_bus_default_user(&bus) < 0) {
+    if (sd_bus_default_user(&session_bus) < 0) {
         ei_unref(ei_ctx); 
         throw std::runtime_error("Failed to connect to DBus.");
     }
@@ -217,23 +217,23 @@ State::State() {
     if (socket_path) {
         std::cout << "Niri detected. Skipping the portal garbage." << std::endl;
         if (ei_setup_backend_socket(ei_ctx, socket_path) < 0) {
-            sd_bus_flush_close_unref(bus);
+            sd_bus_flush_close_unref(session_bus);
             ei_unref(ei_ctx);
             throw std::runtime_error("Failed to connect to the libei socket.");
         }
     } else {
         std::cout << "No socket. GNOME mode engaged." << std::endl;
-        int fd = xdg_desktop_handshake(bus); 
+        int fd = xdg_desktop_handshake(session_bus); 
         
         if (fd < 0) {
-            sd_bus_flush_close_unref(bus);
+            sd_bus_flush_close_unref(session_bus);
             ei_unref(ei_ctx);
             throw std::runtime_error("Portal handshake failed. Rip.");
         }
         
         if (ei_setup_backend_fd(ei_ctx, fd) < 0) {
             close(fd);
-            sd_bus_flush_close_unref(bus);
+            sd_bus_flush_close_unref(session_bus);
             ei_unref(ei_ctx);
             throw std::runtime_error("Failed to setup libei with portal FD.");
         }
@@ -244,17 +244,17 @@ State::State() {
 State::State(State&& other) noexcept {
     ei_ctx = other.ei_ctx;
     pointer_device = other.pointer_device;
-    bus = other.bus;
+    session_bus = other.session_bus;
 
     other.ei_ctx = nullptr;
     other.pointer_device = nullptr;
-    other.bus = nullptr;
+    other.session_bus = nullptr;
 }
 
 State::~State() {
     if (pointer_device) ei_device_unref(pointer_device);
     if (ei_ctx) ei_unref(ei_ctx);
-    if (bus) sd_bus_flush_close_unref(bus);
+    if (session_bus) sd_bus_flush_close_unref(session_bus);
 }
 
 
@@ -263,30 +263,30 @@ auto State::operator=(State&& other) noexcept -> State& {
     if (this != &other) {
         if (pointer_device) ei_device_unref(pointer_device);
         if (ei_ctx) ei_unref(ei_ctx);
-        if (bus) sd_bus_flush_close_unref(bus);
+        if (session_bus) sd_bus_flush_close_unref(session_bus);
 
         ei_ctx = other.ei_ctx;
         pointer_device = other.pointer_device;
-        bus = other.bus;
+        session_bus = other.session_bus;
 
         other.ei_ctx = nullptr;
         other.pointer_device = nullptr;
-        other.bus = nullptr;
+        other.session_bus = nullptr;
     }
     return *this;
 }
 
 // The Array Generator
-auto State::get_poll_fds() const -> std::array<struct pollfd, 2> {
-    std::array<struct pollfd, 2> fds{};
+auto State::get_poll_fds() const -> std::array<struct pollfd, 3> {
+    std::array<struct pollfd, 3> fds{};
     
     auto libei_idx = static_cast<size_t>(PollIndex::Libei);
-    auto dbus_idx = static_cast<size_t>(PollIndex::DBus);
+    auto dbus_idx = static_cast<size_t>(PollIndex::SessionBus);
 
     fds[libei_idx].fd = ei_get_fd(ei_ctx);
     fds[libei_idx].events = POLLIN;
 
-    fds[dbus_idx].fd = sd_bus_get_fd(bus);
+    fds[dbus_idx].fd = sd_bus_get_fd(session_bus);
     fds[dbus_idx].events = POLLIN;
 
     return fds;
