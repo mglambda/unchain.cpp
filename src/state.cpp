@@ -5,29 +5,65 @@
 #include <stdexcept>
 #include <unistd.h>
 
+
 namespace {
-    auto atspi_callback_mouse_click([[maybe_unused]] sd_bus_message *m, void *userdata, [[maybe_unused]] sd_bus_error *ret_error) -> int {
+    // Phase 2: The Callback Processor
+    auto atspi_callback_mouse_click(sd_bus_message *m, void *userdata, [[maybe_unused]] sd_bus_error *ret_error) -> int {
         [[maybe_unused]] auto *state = static_cast<State*>(userdata);
 
-        std::cout << "Intercepted Orca screaming into the void." << std::endl;
-        
-        // TODO: Rip the X and Y coordinates out of the message payload here
-        // TODO: Tell state->pointer_device to fake the hardware click
-
-        return 0; // Return 0 to tell systemd we successfully processed the message
-    }
-
-    void atspi_register_eavesdrop(State *state) {
-		const char *match_rule = "eavesdrop='true',type='method_call',interface='org.a11y.atspi.DeviceEventController',member='GenerateMouseEvent'";		
-        //const char *match_rule = "type='method_call',interface='org.a11y.atspi.DeviceEventController',member='GenerateMouseEvent'";
-        // We pull atspi_bus straight out of the state pointer like normal civilized devs
-        if (sd_bus_add_match(state->atspi_bus, nullptr, match_rule, atspi_callback_mouse_click, state) < 0) {
-            throw std::runtime_error("Failed to plant the D-Bus bug. Orca is safe for now.");
+        // Because we installed a global filter, we need to make sure we aren't eating random DBus administrative noise
+        if (sd_bus_message_is_method_call(m, "org.a11y.atspi.DeviceEventController", "GenerateMouseEvent") == 0) {
+            return 0; // Not a mouse event, throw it back into the void
         }
+
+        std::cout << "Chomp chomp! Intercepted Orca screaming into the void." << std::endl;
         
-        std::cout << "Eavesdrop registered. Listening for fake hardware clicks..." << std::endl;
+        // TODO: Rip the iis payload (X, Y, button string) out of the message
+        // TODO: Shove it into state->pointer_device via libei
+
+        return 1; // Return 1 so systemd knows we successfully digested the message
     }
-}
+
+    // Phase 1: The Wiretap Subscription (The "Modern" Bureaucratic Way)
+    auto atspi_register_eavesdrop(State *state) -> void {
+        sd_bus_error error = SD_BUS_ERROR_NULL;
+        sd_bus_message *m = nullptr;
+
+        const char *match_rule = "type='method_call',interface='org.a11y.atspi.DeviceEventController',member='GenerateMouseEvent'";
+
+        // 1. Install a local filter inside our app to catch all incoming traffic
+        if (sd_bus_add_filter(state->atspi_bus, nullptr, atspi_callback_mouse_click, state) < 0) {
+            throw std::runtime_error("Failed to install local DBus filter.");
+        }
+
+        // 2. Build the BecomeMonitor request to force the broker to send us the traffic
+        if (sd_bus_message_new_method_call(state->atspi_bus, &m,
+                                       "org.freedesktop.DBus",
+                                       "/org/freedesktop/DBus",
+                                       "org.freedesktop.DBus.Monitoring",
+                                       "BecomeMonitor") < 0) {
+            throw std::runtime_error("Failed to construct the bureaucratic nightmare message.");
+        }
+
+        // The 'rules' argument is an array of strings ('as')
+        sd_bus_message_open_container(m, 'a', "s");
+        sd_bus_message_append(m, "s", match_rule);
+        sd_bus_message_close_container(m);
+        
+        // The 'flags' argument is a uint32 ('u') - 0 means default behavior
+        sd_bus_message_append(m, "u", 0);
+
+        // 3. Fire the request and formally become a ghost on the wire
+        if (sd_bus_call(state->atspi_bus, m, 0, &error, nullptr) < 0) {
+            std::string err_msg = error.message ? error.message : "Unknown error";
+            sd_bus_error_free(&error);
+            sd_bus_message_unref(m);
+            throw std::runtime_error("BecomeMonitor failed: " + err_msg);
+        }
+
+        sd_bus_message_unref(m);
+        std::cout << "Eavesdrop registered via BecomeMonitor. We are officially wiretapping." << std::endl;
+    }
 
 // We need a nasty little struct to pass state into our D-Bus signal callbacks
 struct PortalState {
@@ -218,8 +254,8 @@ auto xdg_desktop_handshake(sd_bus* bus) -> int {
 
     return ei_fd;
 	
-} // End anonymous namespace
-
+}
+}  // End anonymous namespace
 
 // --- Your Actual Constructor ---
 State::State() {
@@ -261,16 +297,31 @@ State::State() {
     
     std::cout << "Target acquired: " << a11y_address << std::endl;
 
-    // Spin up the new connection using the stolen address
+
+// Spin up the new connection using the stolen address
     if (sd_bus_new(&atspi_bus) < 0 ||
-        sd_bus_set_address(atspi_bus, a11y_address) < 0 ||
-        sd_bus_start(atspi_bus) < 0) {
+        sd_bus_set_address(atspi_bus, a11y_address) < 0) {
         
         sd_bus_message_unref(reply);
         sd_bus_flush_close_unref(session_bus);
         ei_unref(ei_ctx);
-        throw std::runtime_error("Failed to connect to the AT-SPI bus. Massive L.");
+        throw std::runtime_error("Failed to setup AT-SPI bus object. Massive L.");
     }
+
+    // D-Bus is needy. We must explicitly tell sd-bus to act as a client 
+    // so it automatically sends the mandatory Hello() handshake when starting.
+    sd_bus_set_bus_client(atspi_bus, 1);
+
+    // We formally declare ourselves as a malicious wiretap so systemd stops shredding our stolen mail.
+    sd_bus_set_monitor(atspi_bus, 1);
+	
+    if (sd_bus_start(atspi_bus) < 0) {
+        
+        sd_bus_message_unref(reply);
+        sd_bus_flush_close_unref(session_bus);
+        ei_unref(ei_ctx);
+        throw std::runtime_error("Failed to start the AT-SPI bus. We are cooked.");
+    }	
 
     sd_bus_message_unref(reply);
     std::cout << "AT-SPI wiretap established. We are inside the walls." << std::endl;
