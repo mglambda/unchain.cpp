@@ -24,45 +24,18 @@ namespace {
         return 1; // Return 1 so systemd knows we successfully digested the message
     }
 
-    // Phase 1: The Wiretap Subscription (The "Modern" Bureaucratic Way)
-    auto atspi_register_eavesdrop(State *state) -> void {
-        sd_bus_error error = SD_BUS_ERROR_NULL;
-        sd_bus_message *m = nullptr;
 
+// Phase 1: The Wiretap Subscription (The actually correct way)
+    auto atspi_register_eavesdrop(State *state) -> void {
+        // Just a standard match rule. Because we are in monitor mode, the broker sends everything,
+        // and we use this rule to filter out the 10,000 keystrokes so we only see mouse events.
         const char *match_rule = "type='method_call',interface='org.a11y.atspi.DeviceEventController',member='GenerateMouseEvent'";
 
-        // 1. Install a local filter inside our app to catch all incoming traffic
-        if (sd_bus_add_filter(state->atspi_bus, nullptr, atspi_callback_mouse_click, state) < 0) {
-            throw std::runtime_error("Failed to install local DBus filter.");
+        if (sd_bus_add_match(state->atspi_bus, nullptr, match_rule, atspi_callback_mouse_click, state) < 0) {
+            throw std::runtime_error("Failed to plant the D-Bus bug.");
         }
-
-        // 2. Build the BecomeMonitor request to force the broker to send us the traffic
-        if (sd_bus_message_new_method_call(state->atspi_bus, &m,
-                                       "org.freedesktop.DBus",
-                                       "/org/freedesktop/DBus",
-                                       "org.freedesktop.DBus.Monitoring",
-                                       "BecomeMonitor") < 0) {
-            throw std::runtime_error("Failed to construct the bureaucratic nightmare message.");
-        }
-
-        // The 'rules' argument is an array of strings ('as')
-        sd_bus_message_open_container(m, 'a', "s");
-        sd_bus_message_append(m, "s", match_rule);
-        sd_bus_message_close_container(m);
         
-        // The 'flags' argument is a uint32 ('u') - 0 means default behavior
-        sd_bus_message_append(m, "u", 0);
-
-        // 3. Fire the request and formally become a ghost on the wire
-        if (sd_bus_call(state->atspi_bus, m, 0, &error, nullptr) < 0) {
-            std::string err_msg = error.message ? error.message : "Unknown error";
-            sd_bus_error_free(&error);
-            sd_bus_message_unref(m);
-            throw std::runtime_error("BecomeMonitor failed: " + err_msg);
-        }
-
-        sd_bus_message_unref(m);
-        std::cout << "Eavesdrop registered via BecomeMonitor. We are officially wiretapping." << std::endl;
+        std::cout << "Eavesdrop registered on monitor interface. Waiting for the chomp..." << std::endl;
     }
 
 // We need a nasty little struct to pass state into our D-Bus signal callbacks
