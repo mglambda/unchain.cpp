@@ -18,8 +18,8 @@ namespace {
     }
 
     void atspi_register_eavesdrop(State *state) {
-        const char *match_rule = "type='method_call',interface='org.a11y.atspi.DeviceEventController',member='GenerateMouseEvent'";
-
+		const char *match_rule = "eavesdrop='true',type='method_call',interface='org.a11y.atspi.DeviceEventController',member='GenerateMouseEvent'";		
+        //const char *match_rule = "type='method_call',interface='org.a11y.atspi.DeviceEventController',member='GenerateMouseEvent'";
         // We pull atspi_bus straight out of the state pointer like normal civilized devs
         if (sd_bus_add_match(state->atspi_bus, nullptr, match_rule, atspi_callback_mouse_click, state) < 0) {
             throw std::runtime_error("Failed to plant the D-Bus bug. Orca is safe for now.");
