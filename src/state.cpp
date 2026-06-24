@@ -202,30 +202,78 @@ auto xdg_desktop_handshake(sd_bus* bus) -> int {
 
 
 // --- Your Actual Constructor ---
-
 State::State() {
+    // --- 1. Initialize libei ---
     ei_ctx = ei_new_sender(nullptr);
     if (!ei_ctx) throw std::runtime_error("Failed to allocate libei context.");
 
+    // --- 2. Initialize the Session Bus ---
     if (sd_bus_default_user(&session_bus) < 0) {
         ei_unref(ei_ctx); 
         throw std::runtime_error("Failed to connect to DBus.");
     }
 
+    // --- 3. Wiretapping the AT-SPI Bus ---
+    std::cout << "Interrogating session bus for the hidden AT-SPI socket..." << std::endl;
+    
+    sd_bus_error error = SD_BUS_ERROR_NULL;
+    sd_bus_message *reply = nullptr;
+    const char *a11y_address = nullptr;
+
+    // We ask the main session bus where the accessibility bus is hiding
+    if (sd_bus_call_method(session_bus, "org.a11y.Bus", "/org/a11y/bus",
+                           "org.a11y.Bus", "GetAddress", &error, &reply, "") < 0) {
+        std::cerr << "Failed to find AT-SPI bus. Orca is probably dead. " 
+                  << (error.message ? error.message : "Unknown error") << std::endl;
+        sd_bus_error_free(&error);
+        sd_bus_flush_close_unref(session_bus);
+        ei_unref(ei_ctx);
+        throw std::runtime_error("No AT-SPI bus. It's so over.");
+    }
+
+    // Extract the socket string from the reply
+    if (sd_bus_message_read(reply, "s", &a11y_address) < 0) {
+        sd_bus_message_unref(reply);
+        sd_bus_flush_close_unref(session_bus);
+        ei_unref(ei_ctx);
+        throw std::runtime_error("AT-SPI address payload was garbage.");
+    }
+    
+    std::cout << "Target acquired: " << a11y_address << std::endl;
+
+    // Spin up the new connection using the stolen address
+    if (sd_bus_new(&atspi_bus) < 0 ||
+        sd_bus_set_address(atspi_bus, a11y_address) < 0 ||
+        sd_bus_start(atspi_bus) < 0) {
+        
+        sd_bus_message_unref(reply);
+        sd_bus_flush_close_unref(session_bus);
+        ei_unref(ei_ctx);
+        throw std::runtime_error("Failed to connect to the AT-SPI bus. Massive L.");
+    }
+
+    sd_bus_message_unref(reply);
+    std::cout << "AT-SPI wiretap established. We are inside the walls." << std::endl;
+
+    // --- 4. The Great Wayland Fork (libei connection) ---
     const char* socket_path = std::getenv("LIBEI_SOCKET");
     
     if (socket_path) {
         std::cout << "Niri detected. Skipping the portal garbage." << std::endl;
         if (ei_setup_backend_socket(ei_ctx, socket_path) < 0) {
+            sd_bus_flush_close_unref(atspi_bus); // Clean up the new bus
             sd_bus_flush_close_unref(session_bus);
             ei_unref(ei_ctx);
             throw std::runtime_error("Failed to connect to the libei socket.");
         }
     } else {
         std::cout << "No socket. GNOME mode engaged." << std::endl;
+        
+        // Feed your carefully curated session_bus to the portal handshake
         int fd = xdg_desktop_handshake(session_bus); 
         
         if (fd < 0) {
+            sd_bus_flush_close_unref(atspi_bus); // Clean up the new bus
             sd_bus_flush_close_unref(session_bus);
             ei_unref(ei_ctx);
             throw std::runtime_error("Portal handshake failed. Rip.");
@@ -233,6 +281,7 @@ State::State() {
         
         if (ei_setup_backend_fd(ei_ctx, fd) < 0) {
             close(fd);
+            sd_bus_flush_close_unref(atspi_bus); // Clean up the new bus
             sd_bus_flush_close_unref(session_bus);
             ei_unref(ei_ctx);
             throw std::runtime_error("Failed to setup libei with portal FD.");
@@ -240,40 +289,50 @@ State::State() {
     }
 }
 
-// Move semantics because C++ demands manual labor
-State::State(State&& other) noexcept {
-    ei_ctx = other.ei_ctx;
-    pointer_device = other.pointer_device;
-    session_bus = other.session_bus;
-
+// Move constructor
+State::State(State&& other) noexcept 
+    : ei_ctx(other.ei_ctx),
+      pointer_device(other.pointer_device),
+      session_bus(other.session_bus),
+      atspi_bus(other.atspi_bus) {
+    
+    // Robbing the dead body of its pointers
     other.ei_ctx = nullptr;
     other.pointer_device = nullptr;
     other.session_bus = nullptr;
+    other.atspi_bus = nullptr;
 }
 
-State::~State() {
-    if (pointer_device) ei_device_unref(pointer_device);
-    if (ei_ctx) ei_unref(ei_ctx);
-    if (session_bus) sd_bus_flush_close_unref(session_bus);
-}
-
-
-// Move Assignment Operator with trailing return type
-auto State::operator=(State&& other) noexcept -> State& {
+// Move assignment operator
+State& State::operator=(State&& other) noexcept {
     if (this != &other) {
-        if (pointer_device) ei_device_unref(pointer_device);
-        if (ei_ctx) ei_unref(ei_ctx);
-        if (session_bus) sd_bus_flush_close_unref(session_bus);
+        // Cleaning up our own mess before taking on your new baggage
+        if (pointer_device) { ei_device_unref(pointer_device); pointer_device = nullptr; }
+        if (ei_ctx) { ei_unref(ei_ctx); ei_ctx = nullptr; }
+        if (session_bus) { sd_bus_unref(session_bus); session_bus = nullptr; }
+        if (atspi_bus) { sd_bus_unref(atspi_bus); atspi_bus = nullptr; }
 
+        // Secure the bag
         ei_ctx = other.ei_ctx;
         pointer_device = other.pointer_device;
         session_bus = other.session_bus;
+        atspi_bus = other.atspi_bus;
 
+        // Ghost the original object
         other.ei_ctx = nullptr;
         other.pointer_device = nullptr;
         other.session_bus = nullptr;
+        other.atspi_bus = nullptr;
     }
     return *this;
+}
+
+// Destructor
+State::~State() {
+    if (pointer_device) ei_device_unref(pointer_device);
+    if (ei_ctx) ei_unref(ei_ctx);
+    if (session_bus) sd_bus_unref(session_bus);
+    if (atspi_bus) sd_bus_unref(atspi_bus);
 }
 
 // The Array Generator
@@ -282,6 +341,7 @@ auto State::get_poll_fds() const -> std::array<struct pollfd, 3> {
     
     auto libei_idx = static_cast<size_t>(PollIndex::Libei);
     auto dbus_idx = static_cast<size_t>(PollIndex::SessionBus);
+    auto atspi_idx = static_cast<size_t>(PollIndex::AtSpiBus);
 
     fds[libei_idx].fd = ei_get_fd(ei_ctx);
     fds[libei_idx].events = POLLIN;
@@ -289,9 +349,12 @@ auto State::get_poll_fds() const -> std::array<struct pollfd, 3> {
     fds[dbus_idx].fd = sd_bus_get_fd(session_bus);
     fds[dbus_idx].events = POLLIN;
 
+    // Mapping the new wiretap into the poll array
+    fds[atspi_idx].fd = sd_bus_get_fd(atspi_bus);
+    fds[atspi_idx].events = POLLIN;
+
     return fds;
 }
-
 
 
 auto State::wait_for_device() -> void {
