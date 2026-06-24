@@ -6,6 +6,28 @@
 #include <unistd.h>
 
 namespace {
+    auto atspi_callback_mouse_click([[maybe_unused]] sd_bus_message *m, void *userdata, [[maybe_unused]] sd_bus_error *ret_error) -> int {
+        [[maybe_unused]] auto *state = static_cast<State*>(userdata);
+
+        std::cout << "Intercepted Orca screaming into the void." << std::endl;
+        
+        // TODO: Rip the X and Y coordinates out of the message payload here
+        // TODO: Tell state->pointer_device to fake the hardware click
+
+        return 0; // Return 0 to tell systemd we successfully processed the message
+    }
+
+    void atspi_register_eavesdrop(State *state) {
+        const char *match_rule = "type='method_call',interface='org.a11y.atspi.DeviceEventController',member='GenerateMouseEvent'";
+
+        // We pull atspi_bus straight out of the state pointer like normal civilized devs
+        if (sd_bus_add_match(state->atspi_bus, nullptr, match_rule, atspi_callback_mouse_click, state) < 0) {
+            throw std::runtime_error("Failed to plant the D-Bus bug. Orca is safe for now.");
+        }
+        
+        std::cout << "Eavesdrop registered. Listening for fake hardware clicks..." << std::endl;
+    }
+}
 
 // We need a nasty little struct to pass state into our D-Bus signal callbacks
 struct PortalState {
@@ -195,9 +217,7 @@ auto xdg_desktop_handshake(sd_bus* bus) -> int {
     sd_bus_message_unref(m);
 
     return ei_fd;
-}
 	
-
 } // End anonymous namespace
 
 
@@ -287,6 +307,9 @@ State::State() {
             throw std::runtime_error("Failed to setup libei with portal FD.");
         }
     }
+
+	
+	atspi_register_eavesdrop(this);
 }
 
 // Move constructor
