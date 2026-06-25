@@ -23,7 +23,11 @@ auto atspi_callback_mouse_click(sd_bus_message *m, void *userdata, [[maybe_unuse
         std::cout << "[AT] Other: " << member << std::endl;
     }
 
-    return 0;
+    // THE BLACK HOLE
+    // Return 1 so systemd thinks we successfully handled the message.
+    // If we return 0, systemd will try to send an auto-reply, and the 
+    // D-Bus broker will instantly ban us with a -104 ECONNRESET.
+    return 1; 	
 }
 
 // Phase 1: The Wiretap Subscription (The completely silent, local way)
@@ -271,8 +275,7 @@ State::State() {
     
     std::cout << "Target acquired: " << a11y_address << std::endl;
 
-
-// Spin up the new connection using the stolen address
+    // Spin up the new connection using the stolen address
     if (sd_bus_new(&atspi_bus) < 0 ||
         sd_bus_set_address(atspi_bus, a11y_address) < 0) {
         
@@ -283,14 +286,9 @@ State::State() {
     }
 
     // D-Bus is needy. We must explicitly tell sd-bus to act as a client 
-    // so it automatically sends the mandatory Hello() handshake when starting.
     sd_bus_set_bus_client(atspi_bus, 1);
 
-    // We formally declare ourselves as a malicious wiretap so systemd stops shredding our stolen mail.
-    sd_bus_set_monitor(atspi_bus, 1);
-	
     if (sd_bus_start(atspi_bus) < 0) {
-        
         sd_bus_message_unref(reply);
         sd_bus_flush_close_unref(session_bus);
         ei_unref(ei_ctx);
@@ -298,7 +296,34 @@ State::State() {
     }	
 
     sd_bus_message_unref(reply);
+    
+    // --- THE FORGED BECOMEMONITOR HACK ---
+    std::cout << "Bypassing systemd and forging manual BecomeMonitor request..." << std::endl;
+    sd_bus_message *m = nullptr;
+    
+    if (sd_bus_message_new_method_call(atspi_bus, &m, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                       "org.freedesktop.DBus.Monitoring", "BecomeMonitor") < 0) {
+        throw std::runtime_error("Failed to create BecomeMonitor message. Rip.");
+    }
+
+    // The Magic Word: Eavesdrop=true forces the broker to leak private unicast DMs to us
+    sd_bus_message_open_container(m, 'a', "s");
+    sd_bus_message_append(m, "s", "eavesdrop='true',interface='org.a11y.atspi.DeviceEventController'");
+    sd_bus_message_close_container(m);
+    
+    // Flags (0)
+    sd_bus_message_append(m, "u", 0);
+
+    if (sd_bus_call(atspi_bus, m, 0, &error, nullptr) < 0) {
+        std::cerr << "BecomeMonitor failed: " << error.message << std::endl;
+        sd_bus_error_free(&error);
+        sd_bus_message_unref(m);
+        throw std::runtime_error("Broker rejected our wiretap. Absolute clown behavior.");
+    }
+    
+    sd_bus_message_unref(m);
     std::cout << "AT-SPI wiretap established. We are inside the walls." << std::endl;
+
 
     // --- 4. The Great Wayland Fork (libei connection) ---
     const char* socket_path = std::getenv("LIBEI_SOCKET");
@@ -306,7 +331,7 @@ State::State() {
     if (socket_path) {
         std::cout << "Niri detected. Skipping the portal garbage." << std::endl;
         if (ei_setup_backend_socket(ei_ctx, socket_path) < 0) {
-            sd_bus_flush_close_unref(atspi_bus); // Clean up the new bus
+            sd_bus_flush_close_unref(atspi_bus);
             sd_bus_flush_close_unref(session_bus);
             ei_unref(ei_ctx);
             throw std::runtime_error("Failed to connect to the libei socket.");
@@ -314,11 +339,10 @@ State::State() {
     } else {
         std::cout << "No socket. GNOME mode engaged." << std::endl;
         
-        // Feed your carefully curated session_bus to the portal handshake
         int fd = xdg_desktop_handshake(session_bus); 
         
         if (fd < 0) {
-            sd_bus_flush_close_unref(atspi_bus); // Clean up the new bus
+            sd_bus_flush_close_unref(atspi_bus);
             sd_bus_flush_close_unref(session_bus);
             ei_unref(ei_ctx);
             throw std::runtime_error("Portal handshake failed. Rip.");
@@ -326,23 +350,17 @@ State::State() {
         
         if (ei_setup_backend_fd(ei_ctx, fd) < 0) {
             close(fd);
-            sd_bus_flush_close_unref(atspi_bus); // Clean up the new bus
+            sd_bus_flush_close_unref(atspi_bus);
             sd_bus_flush_close_unref(session_bus);
             ei_unref(ei_ctx);
             throw std::runtime_error("Failed to setup libei with portal FD.");
         }
     }
 
-// Force the connection to explicitly watch the bus for messages 
-    // without needing a local AddMatch request.
-    sd_bus_set_monitor(atspi_bus, 1);
-    
-    // Diagnostic: Print the connection status
-    int is_monitor = sd_bus_is_monitor(atspi_bus);
-    std::cout << "[DIAGNOSTIC] Connection is monitor mode: " << is_monitor << std::endl;
-
-    atspi_register_eavesdrop(this);	
+    // Plant the local filter to catch the incoming firehose
+    atspi_register_eavesdrop(this);
 }
+
 
 // Move constructor
 State::State(State&& other) noexcept 
