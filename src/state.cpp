@@ -7,36 +7,37 @@
 
 
 namespace {
-    // Phase 2: The Callback Processor
-    auto atspi_callback_mouse_click(sd_bus_message *m, void *userdata, [[maybe_unused]] sd_bus_error *ret_error) -> int {
-        [[maybe_unused]] auto *state = static_cast<State*>(userdata);
-
-        // Because we installed a global filter, we need to make sure we aren't eating random DBus administrative noise
-        if (sd_bus_message_is_method_call(m, "org.a11y.atspi.DeviceEventController", "GenerateMouseEvent") == 0) {
-            return 0; // Not a mouse event, throw it back into the void
-        }
-
-        std::cout << "Chomp chomp! Intercepted Orca screaming into the void." << std::endl;
-        
-        // TODO: Rip the iis payload (X, Y, button string) out of the message
-        // TODO: Shove it into state->pointer_device via libei
-
-        return 1; // Return 1 so systemd knows we successfully digested the message
+// Phase 2: The Callback Processor
+auto atspi_callback_mouse_click(sd_bus_message *m, void *userdata, [[maybe_unused]] sd_bus_error *ret_error) -> int {
+    [[maybe_unused]] auto *state = static_cast<State*>(userdata);	
+    const char *member = sd_bus_message_get_member(m);
+    
+    // Only print things we care about to keep the grep clean
+    if (member && std::string(member) == "GenerateMouseEvent") {
+        std::cout << "[AT] CHOMP! Caught GenerateMouseEvent!" << std::endl;
+        return 1;
+    }
+    
+    // Debug for everything else (only prints if you grep it)
+    if (member) {
+        std::cout << "[AT] Other: " << member << std::endl;
     }
 
+    return 0;
+}
 
-// Phase 1: The Wiretap Subscription (The actually correct way)
+// Phase 1: The Wiretap Subscription (The completely silent, local way)
     auto atspi_register_eavesdrop(State *state) -> void {
-        // Just a standard match rule. Because we are in monitor mode, the broker sends everything,
-        // and we use this rule to filter out the 10,000 keystrokes so we only see mouse events.
-        const char *match_rule = "type='method_call',interface='org.a11y.atspi.DeviceEventController',member='GenerateMouseEvent'";
-
-        if (sd_bus_add_match(state->atspi_bus, nullptr, match_rule, atspi_callback_mouse_click, state) < 0) {
-            throw std::runtime_error("Failed to plant the D-Bus bug.");
+        // We are a monitor, so we are read-only. We cannot send AddMatch requests.
+        // Instead, we just install a completely local, client-side filter.
+        // It intercepts the firehose of data before systemd tries to shred it.
+        if (sd_bus_add_filter(state->atspi_bus, nullptr, atspi_callback_mouse_click, state) < 0) {
+            throw std::runtime_error("Failed to plant the local D-Bus filter. Massive L.");
         }
         
-        std::cout << "Eavesdrop registered on monitor interface. Waiting for the chomp..." << std::endl;
+        std::cout << "Local filter engaged. Waiting for the chomp..." << std::endl;
     }
+	
 
 // We need a nasty little struct to pass state into our D-Bus signal callbacks
 struct PortalState {
@@ -332,8 +333,15 @@ State::State() {
         }
     }
 
-	
-	atspi_register_eavesdrop(this);
+// Force the connection to explicitly watch the bus for messages 
+    // without needing a local AddMatch request.
+    sd_bus_set_monitor(atspi_bus, 1);
+    
+    // Diagnostic: Print the connection status
+    int is_monitor = sd_bus_is_monitor(atspi_bus);
+    std::cout << "[DIAGNOSTIC] Connection is monitor mode: " << is_monitor << std::endl;
+
+    atspi_register_eavesdrop(this);	
 }
 
 // Move constructor
@@ -406,7 +414,6 @@ auto State::get_poll_fds() const -> std::array<struct pollfd, 3> {
 
 auto State::wait_for_device() -> void {
     std::cout << "Begging the compositor for a virtual mouse..." << std::endl;
-
     auto fds = get_poll_fds();
     auto libei_idx = static_cast<size_t>(PollIndex::Libei);
 
@@ -415,26 +422,37 @@ auto State::wait_for_device() -> void {
         if (poll(&fds[libei_idx], 1, -1) < 0) {
             throw std::runtime_error("poll() failed during negotiation. It's so over.");
         }
-
+        
         ei_dispatch(ei_ctx);
-
+        
         while (auto event = ei_get_event(ei_ctx)) {
             auto type = ei_event_get_type(event);
-
-            // We literally only care about getting a device
-            if (type == EI_EVENT_DEVICE_ADDED) {
+            
+            // 1. Wayland demands bureaucracy. You must claim the seat before getting a device.
+            if (type == EI_EVENT_SEAT_ADDED) {
+                auto seat = ei_event_get_seat(event);
+                
+                // We demand absolute positioning (for Orca coordinates) and buttons (for clicking).
+                ei_seat_bind_capabilities(seat, EI_DEVICE_CAP_POINTER_ABSOLUTE, EI_DEVICE_CAP_BUTTON, nullptr);
+                std::cout << "Seat acquired. Demanding absolute pointer and button capabilities..." << std::endl;
+            } 
+            // 2. Now the compositor will actually send the device.
+            else if (type == EI_EVENT_DEVICE_ADDED) {
                 auto dev = ei_event_get_device(event);
                 
-                // Check if this device actually has pointer capabilities
-                if (ei_device_has_capability(dev, EI_DEVICE_CAP_POINTER)) {
+                // Verify the compositor didn't hand us a useless garbage device
+                if (ei_device_has_capability(dev, EI_DEVICE_CAP_POINTER_ABSOLUTE) &&
+                    ei_device_has_capability(dev, EI_DEVICE_CAP_BUTTON)) {
+                    
                     pointer_device = dev;
-                    ei_device_ref(pointer_device); // Keep it alive
-                    std::cout << "W. Compositor gave us a pointer device." << std::endl;
+                    ei_device_ref(pointer_device); // Keep it alive so we don't segfault
+                    std::cout << "W. Compositor caved and gave us a capable pointer device." << std::endl;
+                } else {
+                    std::cout << "Compositor gave us a trash device without the right capabilities. Ignoring." << std::endl;
                 }
             }
-
-            ei_event_unref(event); // Don't leak memory like a peasant
+            
+            ei_event_unref(event); // Stop leaking memory
         }
     }
 }
-

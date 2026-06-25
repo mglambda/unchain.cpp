@@ -12,7 +12,7 @@ int main() {
         // Block until GNOME / Niri actually grants us a virtual device
         state.wait_for_device();
 
-        std::cout << "Main loop engaged. Sitting around waiting for things to break..." << std::endl;
+        std::cout << "[SYS] Main loop engaged. Sitting around waiting for things to break..." << std::endl;
 
         while (true) {
             // Get the live array of file descriptors (Libei, SessionBus, AtSpiBus)
@@ -25,33 +25,48 @@ int main() {
                 throw std::runtime_error("Poll failed catastrophically. The OS has given up.");
             }
 
+            // Ripping the raw event flags straight from the kernel
+            short libei_revents = fds[static_cast<size_t>(State::PollIndex::Libei)].revents;
+            short session_revents = fds[static_cast<size_t>(State::PollIndex::SessionBus)].revents;
+            short atspi_revents = fds[static_cast<size_t>(State::PollIndex::AtSpiBus)].revents;
+
             // --- 1. Handle Libei Events ---
-            if (fds[static_cast<size_t>(State::PollIndex::Libei)].revents & POLLIN) {
-                // You'll need to call your libei event dispatcher here.
-                // Usually something like: ei_dispatch(state.ei_ctx);
-                // Followed by draining events with ei_get_event(state.ei_ctx);
+            if (libei_revents & POLLIN) {
+                // Actually read the socket so Wayland doesn't deadlock us
+                ei_dispatch(state.ei_ctx);
+                
+                // Drain the event queue silently like a civilized program
+                while (auto event = ei_get_event(state.ei_ctx)) {
+                    // Do absolutely nothing with it. Throw it in the trash 
+                    // where it belongs, just like our hopes for a stable desktop.
+                    ei_event_unref(event); 
+                }
             }
 
             // --- 2. Handle Session Bus Events (The Portal Dance residuals) ---
-            if (fds[static_cast<size_t>(State::PollIndex::SessionBus)].revents & POLLIN) {
-                // Drain any incoming garbage on the main user bus so it doesn't deadlock
+            if (session_revents & POLLIN) {
+                // Drain any incoming garbage on the main user bus silently
                 while (sd_bus_process(state.session_bus, nullptr) > 0) {
                     // Intentionally left blank. Just draining the swamp.
                 }
             }
 
             // --- 3. Handle AT-SPI Bus Events (The Wiretap) ---
-            if (fds[static_cast<size_t>(State::PollIndex::AtSpiBus)].revents & POLLIN) {
-                // This is where the magic happens. Every time Orca requests a click, 
-                // this loop triggers and calls your atspi_callback_mouse_click function.
-                while (sd_bus_process(state.atspi_bus, nullptr) > 0) {
-					std::cout << "Chomp chomp" << std::endl;
-                    // Processing messages until the queue leaves no crumbs
+            if (atspi_revents & POLLIN) {
+                int process_res;
+                
+                // Systemd routes messages to our local filter callback directly from inside this loop
+                while ((process_res = sd_bus_process(state.atspi_bus, nullptr)) > 0) {
+                    // We just let the bouncer do its job.
+                }
+                
+                if (process_res < 0) {
+                    std::cerr << "[SYS] sd_bus_process threw a catastrophic error: " << process_res << std::endl;
                 }
             }
         }
     } catch (const std::exception &e) {
-        std::cerr << "Fatal termination: " << e.what() << std::endl;
+        std::cerr << "[SYS] Fatal termination: " << e.what() << std::endl;
         return 1;
     }
 
