@@ -6,7 +6,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMMAND_PATH="$SCRIPT_DIR/simulate_click.py"
 
 # 2. Define the trigger hotkey
-HOTKEY="<Super><Shift>c"
+# Note: Do not bind this to super as some desktops (gnome) will shift focus to the activity bar, making you click on it instead of your target
+HOTKEY="<Primary><Alt>c"
 
 # 3. Define a unique ID path for the new shortcut
 KEY_PATH="/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/custom_wayland_unchained/"

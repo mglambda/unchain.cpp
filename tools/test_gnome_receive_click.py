@@ -42,6 +42,17 @@ def main():
     decoy_button = Gtk.Button(label="USELESS DECOY")
     decoy_button.connect("clicked", lambda w: print("You clicked the decoy. Big L."))
     box.pack_start(decoy_button, True, True, 10)
+
+    # --- THE DIAGNOSTIC RESIZERS ---
+    
+    max_button = Gtk.Button(label="MAXIMIZE (Embrace the void)")
+    # lambda w: window.maximize() directly calls the GTK window manager hint
+    max_button.connect("clicked", lambda w: window.maximize())
+    box.pack_start(max_button, True, True, 10)
+
+    restore_button = Gtk.Button(label="UNMAXIMIZE (Back to the tiny box)")
+    restore_button.connect("clicked", lambda w: window.unmaximize())
+    box.pack_start(restore_button, True, True, 10)
     
 
 
