@@ -2,32 +2,86 @@
 #include "state.hpp"
 #include <cstdlib>
 #include <iostream>
+#include <linux/input-event-codes.h>
 #include <spdlog/async.h>
 #include <spdlog/sinks/stdout_color_sinks.h>  // Yes, the stderr sink is in this header. Don't ask me why, C++ is trash.
 #include <spdlog/spdlog.h>
 #include <stdexcept>
 #include <string>
+#include <time.h>
 #include <unistd.h>
 
 namespace {
 
-// The clean, reusable payload struct
 struct MouseClickPayload {
     int32_t x;
     int32_t y;
     std::string button;
 };
 
-// The actual logic handler. No D-Bus garbage allowed in here.
-auto atspi_handle_mouse_click(const MouseClickPayload& payload,
-                              [[maybe_unused]] State* state) -> void {
+auto atspi_handle_mouse_click(const MouseClickPayload& payload, State* state)
+    -> void {
     SPDLOG_DEBUG("Executing click at X:{} Y:{} Button:{}", payload.x, payload.y,
                  payload.button);
 
-    // TODO: Actually shove this into libei so Wayland does something
+    // 1. Reality Check
+    if (!state->pointer_device) {
+        SPDLOG_ERROR(
+            "We don't have a virtual pointer device yet. The compositor is "
+            "starving us.");
+        return;
+    }
+
+    // 2. Warp the Pointer
+    // Wayland demands double-precision floats for absolute coordinates.
+    ei_device_pointer_motion_absolute(state->pointer_device,
+                                      static_cast<double>(payload.x),
+                                      static_cast<double>(payload.y));
+
+    // 3. Decode the Cursed AT-SPI String
+    uint32_t button_code = 0;
+    bool is_press = false;
+
+    if (payload.button == "b1p") {
+        button_code = BTN_LEFT;
+        is_press = true;
+    } else if (payload.button == "b1r") {
+        button_code = BTN_LEFT;
+        is_press = false;
+    } else if (payload.button == "b2p") {
+        button_code = BTN_MIDDLE;
+        is_press = true;
+    } else if (payload.button == "b2r") {
+        button_code = BTN_MIDDLE;
+        is_press = false;
+    } else if (payload.button == "b3p") {
+        button_code = BTN_RIGHT;
+        is_press = true;
+    } else if (payload.button == "b3r") {
+        button_code = BTN_RIGHT;
+        is_press = false;
+    } else {
+        SPDLOG_WARN("Unknown button payload: {}. Ignoring it.", payload.button);
+        return;
+    }
+
+    // 4. Click the Button
+    ei_device_button_button(state->pointer_device, button_code, is_press);
+
+    // 5. Generate a Monotonic Timestamp
+    // Wayland compositors will reject events if the timestamp is garbage.
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t time_usec = (static_cast<uint64_t>(ts.tv_sec) * 1000000ULL) +
+                         (static_cast<uint64_t>(ts.tv_nsec) / 1000ULL);
+
+    // 6. Commit the Frame
+    ei_device_frame(state->pointer_device, time_usec);
+
+    SPDLOG_DEBUG("Chomp digested. Event shoved into libei.");
 }
 
-// Phase 2: The Dispatcher (The Black Hole)
+
 auto atspi_dispatch(sd_bus_message* m, void* userdata,
                     [[maybe_unused]] sd_bus_error* ret_error) -> int {
     auto* state = static_cast<State*>(userdata);
@@ -53,7 +107,6 @@ auto atspi_dispatch(sd_bus_message* m, void* userdata,
             atspi_handle_mouse_click(payload, state);
         } else {
             SPDLOG_ERROR("[AT] Failed to unpack GenerateMouseEvent. Shocker.");
-
         }
     }
     // Add more 'else if' blocks here when you inevitably want to handle
@@ -190,7 +243,6 @@ auto xdg_desktop_handshake(sd_bus* bus) -> int {
 
     SPDLOG_INFO("Session created. Handle: {}", pstate.session_handle);
 
-
     // --- STEP 2: SelectDevices ---
     pstate.signal_received = false;
 
@@ -307,7 +359,6 @@ State::State() {
     // --- 3. Wiretapping the AT-SPI Bus ---
     SPDLOG_INFO("Interrogating session bus for the hidden AT-SPI socket...");
 
-
     sd_bus_error error = SD_BUS_ERROR_NULL;
     sd_bus_message* reply = nullptr;
     const char* a11y_address = nullptr;
@@ -317,7 +368,7 @@ State::State() {
                            "org.a11y.Bus", "GetAddress", &error, &reply,
                            "") < 0) {
         SPDLOG_ERROR("Failed to find AT-SPI bus. Orca is probably dead. {}",
-					 (error.message ? error.message : "Unknown error"));
+                     (error.message ? error.message : "Unknown error"));
 
         sd_bus_error_free(&error);
         sd_bus_flush_close_unref(session_bus);
@@ -359,7 +410,8 @@ State::State() {
     sd_bus_message_unref(reply);
 
     // --- THE FORGED BECOMEMONITOR HACK ---
-    SPDLOG_INFO("Bypassing systemd and forging manual BecomeMonitor request...");
+    SPDLOG_INFO(
+        "Bypassing systemd and forging manual BecomeMonitor request...");
 
     sd_bus_message* m = nullptr;
 
@@ -391,7 +443,6 @@ State::State() {
 
     sd_bus_message_unref(m);
     SPDLOG_INFO("AT-SPI wiretap established. We are inside the walls.");
-
 
     // --- 4. The Great Wayland Fork (libei connection) ---
     const char* socket_path = std::getenv("LIBEI_SOCKET");
@@ -533,8 +584,9 @@ auto State::wait_for_device() -> void {
                 // buttons (for clicking).
                 ei_seat_bind_capabilities(seat, EI_DEVICE_CAP_POINTER_ABSOLUTE,
                                           EI_DEVICE_CAP_BUTTON, nullptr);
-                SPDLOG_INFO("Seat acquired. Demanding absolute pointer and button capabilities.");
-
+                SPDLOG_INFO(
+                    "Seat acquired. Demanding absolute pointer and button "
+                    "capabilities.");
 
             }
             // 2. Now the compositor will actually send the device.
@@ -548,13 +600,14 @@ auto State::wait_for_device() -> void {
                     pointer_device = dev;
                     ei_device_ref(
                         pointer_device);  // Keep it alive so we don't segfault
-                    SPDLOG_INFO("W. Compositor caved and gave us a capable pointer device.");
-
+                    SPDLOG_INFO(
+                        "W. Compositor caved and gave us a capable pointer "
+                        "device.");
 
                 } else {
-                    SPDLOG_INFO("Compositor gave us a trash device without the right capabilities. Ignoring.");
-
-
+                    SPDLOG_INFO(
+                        "Compositor gave us a trash device without the right "
+                        "capabilities. Ignoring.");
                 }
             }
 
