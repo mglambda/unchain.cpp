@@ -1,6 +1,10 @@
+#define SPDLOG_ACTIVE_LEVEL SPDLOG_LEVEL_DEBUG
 #include "state.hpp"
 #include <cstdlib>
 #include <iostream>
+#include <spdlog/async.h>
+#include <spdlog/sinks/stdout_color_sinks.h>  // Yes, the stderr sink is in this header. Don't ask me why, C++ is trash.
+#include <spdlog/spdlog.h>
 #include <stdexcept>
 #include <string>
 #include <unistd.h>
@@ -17,8 +21,8 @@ struct MouseClickPayload {
 // The actual logic handler. No D-Bus garbage allowed in here.
 auto atspi_handle_mouse_click(const MouseClickPayload& payload,
                               [[maybe_unused]] State* state) -> void {
-    std::cout << "[AT] Executing click at X:" << payload.x << " Y:" << payload.y
-              << " Button:" << payload.button << std::endl;
+    SPDLOG_DEBUG("Executing click at X:{} Y:{} Button:{}", payload.x, payload.y,
+                 payload.button);
 
     // TODO: Actually shove this into libei so Wayland does something
 }
@@ -48,8 +52,8 @@ auto atspi_dispatch(sd_bus_message* m, void* userdata,
             // Route it to the clean callback
             atspi_handle_mouse_click(payload, state);
         } else {
-            std::cerr << "[AT] Failed to unpack GenerateMouseEvent. Shocker."
-                      << std::endl;
+            SPDLOG_ERROR("[AT] Failed to unpack GenerateMouseEvent. Shocker.");
+
         }
     }
     // Add more 'else if' blocks here when you inevitably want to handle
@@ -75,7 +79,7 @@ auto atspi_register_eavesdrop(State* state) -> void {
             "Failed to plant the local D-Bus filter. Massive L.");
     }
 
-    std::cout << "Local filter engaged. Waiting for the chomp..." << std::endl;
+    SPDLOG_INFO("Local filter engaged. Waiting for the chomp...");
 }
 
 // We need a nasty little struct to pass state into our D-Bus signal callbacks
@@ -137,7 +141,7 @@ auto xdg_desktop_handshake(sd_bus* bus) -> int {
     sd_bus_slot* slot = nullptr;
     PortalState pstate;
 
-    std::cout << "Initiating XDG Portal RemoteDesktop dance..." << std::endl;
+    SPDLOG_INFO("Initiating XDG Portal RemoteDesktop dance...");
 
     // --- STEP 1: CreateSession ---
     sd_bus_message_new_method_call(bus, &m, "org.freedesktop.portal.Desktop",
@@ -160,7 +164,7 @@ auto xdg_desktop_handshake(sd_bus* bus) -> int {
     sd_bus_message_close_container(m);
 
     if (sd_bus_call(bus, m, 0, &error, &reply) < 0) {
-        std::cerr << "CreateSession failed: " << error.message << std::endl;
+        SPDLOG_ERROR("CreateSession failed: {}", error.message);
         sd_bus_error_free(&error);
         sd_bus_message_unref(m);
         return -1;
@@ -179,13 +183,13 @@ auto xdg_desktop_handshake(sd_bus* bus) -> int {
     sd_bus_slot_unref(slot);
 
     if (pstate.response_code != 0 || pstate.session_handle.empty()) {
-        std::cerr << "User rejected CreateSession or GNOME is broken."
-                  << std::endl;
+        SPDLOG_ERROR("User rejected CreateSession or GNOME is broken.");
+
         return -1;
     }
 
-    std::cout << "Session created. Handle: " << pstate.session_handle
-              << std::endl;
+    SPDLOG_INFO("Session created. Handle: {}", pstate.session_handle);
+
 
     // --- STEP 2: SelectDevices ---
     pstate.signal_received = false;
@@ -212,7 +216,7 @@ auto xdg_desktop_handshake(sd_bus* bus) -> int {
     sd_bus_message_close_container(m);  // Close array 'a'
 
     if (sd_bus_call(bus, m, 0, &error, &reply) < 0) {
-        std::cerr << "SelectDevices failed: " << error.message << std::endl;
+        SPDLOG_ERROR("SelectDevices failed: {}", error.message);
         sd_bus_error_free(&error);
         sd_bus_message_unref(m);
         return -1;
@@ -242,10 +246,10 @@ auto xdg_desktop_handshake(sd_bus* bus) -> int {
     sd_bus_message_open_container(m, 'a', "{sv}");  // Empty options
     sd_bus_message_close_container(m);
 
-    std::cout << "Waiting for the user to click the pathetic GNOME popup..."
-              << std::endl;
+    SPDLOG_INFO("Waiting for the user to click the pathetic GNOME popup...");
+
     if (sd_bus_call(bus, m, 0, &error, &reply) < 0) {
-        std::cerr << "Start failed: " << error.message << std::endl;
+        SPDLOG_ERROR("Start failed: {}", error.message);
         sd_bus_error_free(&error);
         sd_bus_message_unref(m);
         return -1;
@@ -277,7 +281,7 @@ auto xdg_desktop_handshake(sd_bus* bus) -> int {
         sd_bus_message_read(reply, "h", &ei_fd);
         ei_fd = dup(ei_fd);  // Don't let sd_bus destroy our FD
     } else {
-        std::cerr << "ConnectToEIS failed: " << error.message << std::endl;
+        SPDLOG_ERROR("ConnectToEIS failed: ", error.message);
         sd_bus_error_free(&error);
     }
 
@@ -301,8 +305,8 @@ State::State() {
     }
 
     // --- 3. Wiretapping the AT-SPI Bus ---
-    std::cout << "Interrogating session bus for the hidden AT-SPI socket..."
-              << std::endl;
+    SPDLOG_INFO("Interrogating session bus for the hidden AT-SPI socket...");
+
 
     sd_bus_error error = SD_BUS_ERROR_NULL;
     sd_bus_message* reply = nullptr;
@@ -312,9 +316,9 @@ State::State() {
     if (sd_bus_call_method(session_bus, "org.a11y.Bus", "/org/a11y/bus",
                            "org.a11y.Bus", "GetAddress", &error, &reply,
                            "") < 0) {
-        std::cerr << "Failed to find AT-SPI bus. Orca is probably dead. "
-                  << (error.message ? error.message : "Unknown error")
-                  << std::endl;
+        SPDLOG_ERROR("Failed to find AT-SPI bus. Orca is probably dead. {}",
+					 (error.message ? error.message : "Unknown error"));
+
         sd_bus_error_free(&error);
         sd_bus_flush_close_unref(session_bus);
         ei_unref(ei_ctx);
@@ -329,7 +333,7 @@ State::State() {
         throw std::runtime_error("AT-SPI address payload was garbage.");
     }
 
-    std::cout << "Target acquired: " << a11y_address << std::endl;
+    SPDLOG_INFO("Target acquired: {}", a11y_address);
 
     // Spin up the new connection using the stolen address
     if (sd_bus_new(&atspi_bus) < 0 ||
@@ -355,8 +359,8 @@ State::State() {
     sd_bus_message_unref(reply);
 
     // --- THE FORGED BECOMEMONITOR HACK ---
-    std::cout << "Bypassing systemd and forging manual BecomeMonitor request..."
-              << std::endl;
+    SPDLOG_INFO("Bypassing systemd and forging manual BecomeMonitor request...");
+
     sd_bus_message* m = nullptr;
 
     if (sd_bus_message_new_method_call(
@@ -378,7 +382,7 @@ State::State() {
     sd_bus_message_append(m, "u", 0);
 
     if (sd_bus_call(atspi_bus, m, 0, &error, nullptr) < 0) {
-        std::cerr << "BecomeMonitor failed: " << error.message << std::endl;
+        SPDLOG_ERROR("BecomeMonitor failed: ", error.message);
         sd_bus_error_free(&error);
         sd_bus_message_unref(m);
         throw std::runtime_error(
@@ -386,14 +390,14 @@ State::State() {
     }
 
     sd_bus_message_unref(m);
-    std::cout << "AT-SPI wiretap established. We are inside the walls."
-              << std::endl;
+    SPDLOG_INFO("AT-SPI wiretap established. We are inside the walls.");
+
 
     // --- 4. The Great Wayland Fork (libei connection) ---
     const char* socket_path = std::getenv("LIBEI_SOCKET");
 
     if (socket_path) {
-        std::cout << "Niri detected. Skipping the portal garbage." << std::endl;
+        SPDLOG_INFO("Niri detected. Skipping the portal garbage.");
         if (ei_setup_backend_socket(ei_ctx, socket_path) < 0) {
             sd_bus_flush_close_unref(atspi_bus);
             sd_bus_flush_close_unref(session_bus);
@@ -401,7 +405,7 @@ State::State() {
             throw std::runtime_error("Failed to connect to the libei socket.");
         }
     } else {
-        std::cout << "No socket. GNOME mode engaged." << std::endl;
+        SPDLOG_INFO("No socket. GNOME mode engaged.");
 
         int fd = xdg_desktop_handshake(session_bus);
 
@@ -504,7 +508,7 @@ auto State::get_poll_fds() const -> std::array<struct pollfd, 3> {
 }
 
 auto State::wait_for_device() -> void {
-    std::cout << "Begging the compositor for a virtual mouse..." << std::endl;
+    SPDLOG_INFO("Begging the compositor for a virtual mouse...");
     auto fds = get_poll_fds();
     auto libei_idx = static_cast<size_t>(PollIndex::Libei);
 
@@ -529,9 +533,9 @@ auto State::wait_for_device() -> void {
                 // buttons (for clicking).
                 ei_seat_bind_capabilities(seat, EI_DEVICE_CAP_POINTER_ABSOLUTE,
                                           EI_DEVICE_CAP_BUTTON, nullptr);
-                std::cout << "Seat acquired. Demanding absolute pointer and "
-                             "button capabilities..."
-                          << std::endl;
+                SPDLOG_INFO("Seat acquired. Demanding absolute pointer and button capabilities.");
+
+
             }
             // 2. Now the compositor will actually send the device.
             else if (type == EI_EVENT_DEVICE_ADDED) {
@@ -544,13 +548,13 @@ auto State::wait_for_device() -> void {
                     pointer_device = dev;
                     ei_device_ref(
                         pointer_device);  // Keep it alive so we don't segfault
-                    std::cout << "W. Compositor caved and gave us a capable "
-                                 "pointer device."
-                              << std::endl;
+                    SPDLOG_INFO("W. Compositor caved and gave us a capable pointer device.");
+
+
                 } else {
-                    std::cout << "Compositor gave us a trash device without "
-                                 "the right capabilities. Ignoring."
-                              << std::endl;
+                    SPDLOG_INFO("Compositor gave us a trash device without the right capabilities. Ignoring.");
+
+
                 }
             }
 

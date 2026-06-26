@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.12) # Imported targets need at least 3.12
-project(orca2ei VERSION 1.0.0 LANGUAGES CXX)
+project(wayland-unchained VERSION 1.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -10,9 +10,13 @@ add_compile_options(-Wall -Wextra -Wpedantic -Werror)
 
 find_package(PkgConfig REQUIRED)
 
+
 # The MAGIC WORD is IMPORTED_TARGET
 pkg_check_modules(EI REQUIRED IMPORTED_TARGET libei-1.0)
 pkg_check_modules(SYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
+
+find_package(spdlog REQUIRED)
+
 
 file(GLOB_RECURSE SOURCES "src/*.cpp")
 
@@ -26,5 +30,6 @@ target_include_directories(${PROJECT_NAME} PRIVATE src)
 target_link_libraries(${PROJECT_NAME} PRIVATE
     PkgConfig::EI
     PkgConfig::SYSTEMD
+spdlog::spdlog    
 )
 
