@@ -1,4 +1,6 @@
 #define SPDLOG_ACTIVE_LEVEL SPDLOG_LEVEL_DEBUG
+#include "commands.hpp"
+#include "queue.hpp"
 #include "state.hpp"
 #include <iostream>
 #include <poll.h>
@@ -36,6 +38,9 @@ auto setup_logging() -> void {
 auto main() -> int {
     try {
         setup_logging();
+        // get the command queue ready first
+        auto command_queue = Concurrent::Queue<Unchain::Command>{};
+
         // This spins up the context, steals the AT-SPI address, and links
         // everything
         State state;
