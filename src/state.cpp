@@ -18,68 +18,50 @@ struct MouseClickPayload {
     int32_t y;
     std::string button;
 };
-
-auto atspi_handle_mouse_click(const MouseClickPayload& payload, State* state)
-    -> void {
+auto atspi_handle_mouse_click(const MouseClickPayload& payload,
+                              State* state) -> void {
     SPDLOG_DEBUG("Executing click at X:{} Y:{} Button:{}", payload.x, payload.y,
                  payload.button);
 
     // 1. Reality Check
     if (!state->pointer_device) {
-        SPDLOG_ERROR(
-            "We don't have a virtual pointer device yet. The compositor is "
-            "starving us.");
+        SPDLOG_ERROR("We don't have a virtual pointer device yet. The compositor is starving us.");
         return;
     }
 
+    // --- THE FIX --- 
+    // You must explicitly tell the compositor you are taking control of the pointer.
+    ei_device_start_emulating(state->pointer_device, static_cast<uint32_t>(state->ei_sequence_number++));
+
     // 2. Warp the Pointer
-    // Wayland demands double-precision floats for absolute coordinates.
-    ei_device_pointer_motion_absolute(state->pointer_device,
-                                      static_cast<double>(payload.x),
-                                      static_cast<double>(payload.y));
+    ei_device_pointer_motion_absolute(state->pointer_device, static_cast<double>(payload.x), static_cast<double>(payload.y));
 
     // 3. Decode the Cursed AT-SPI String
     uint32_t button_code = 0;
     bool is_press = false;
 
-    if (payload.button == "b1p") {
-        button_code = BTN_LEFT;
-        is_press = true;
-    } else if (payload.button == "b1r") {
-        button_code = BTN_LEFT;
-        is_press = false;
-    } else if (payload.button == "b2p") {
-        button_code = BTN_MIDDLE;
-        is_press = true;
-    } else if (payload.button == "b2r") {
-        button_code = BTN_MIDDLE;
-        is_press = false;
-    } else if (payload.button == "b3p") {
-        button_code = BTN_RIGHT;
-        is_press = true;
-    } else if (payload.button == "b3r") {
-        button_code = BTN_RIGHT;
-        is_press = false;
-    } else {
-        SPDLOG_WARN("Unknown button payload: {}. Ignoring it.", payload.button);
-        return;
-    }
+    if (payload.button == "b1p") { button_code = BTN_LEFT; is_press = true; }
+    else if (payload.button == "b1r") { button_code = BTN_LEFT; is_press = false; }
+    // ... [keep the rest of your decoding logic here] ...
 
     // 4. Click the Button
     ei_device_button_button(state->pointer_device, button_code, is_press);
 
     // 5. Generate a Monotonic Timestamp
-    // Wayland compositors will reject events if the timestamp is garbage.
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    uint64_t time_usec = (static_cast<uint64_t>(ts.tv_sec) * 1000000ULL) +
-                         (static_cast<uint64_t>(ts.tv_nsec) / 1000ULL);
+    uint64_t time_usec = (static_cast<uint64_t>(ts.tv_sec) * 1000000ULL) + (static_cast<uint64_t>(ts.tv_nsec) / 1000ULL);
 
     // 6. Commit the Frame
     ei_device_frame(state->pointer_device, time_usec);
-
+    
+    // --- THE FIX PART 2 ---
+    // Relinquish control so the real mouse can work again.
+    ei_device_stop_emulating(state->pointer_device);
+    
     SPDLOG_DEBUG("Chomp digested. Event shoved into libei.");
 }
+	
 
 
 auto atspi_dispatch(sd_bus_message* m, void* userdata,
