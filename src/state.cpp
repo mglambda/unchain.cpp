@@ -17,6 +17,7 @@ struct MouseClickPayload {
     int32_t y;
     std::string button;
 };
+	
 auto atspi_handle_mouse_click(const MouseClickPayload& payload,
                               State* state) -> void {
     SPDLOG_DEBUG("Executing click at X:{} Y:{} Button:{}", payload.x, payload.y,
@@ -71,7 +72,7 @@ struct FocusEventData {
     std::string member;
     std::string signature;
 };
-
+	
 auto atspi_dispatch(sd_bus_message* m, void* userdata,
                     [[maybe_unused]] sd_bus_error* ret_error) -> int {
     auto* state = static_cast<State*>(userdata);
@@ -80,41 +81,43 @@ auto atspi_dispatch(sd_bus_message* m, void* userdata,
     const char* interface = sd_bus_message_get_interface(m);
     const char* path = sd_bus_message_get_path(m);
     const char* sender = sd_bus_message_get_sender(m);
-    const char* signature = sd_bus_message_get_signature(m, 1);
 
     if (!member || !interface) return 1;
 
     std::string member_str(member);
     std::string interface_str(interface);
 
-    // Keep the old mouse generation logic
+    // Keep the old mouse generation logic for debugging
     if (member_str == "GenerateMouseEvent") {
-        int32_t x = 0;
-        int32_t y = 0;
+        int32_t x = 0, y = 0;
         const char* button_ptr = nullptr;
         if (sd_bus_message_read(m, "iis", &x, &y, &button_ptr) >= 0) {
             MouseClickPayload payload{x, y, button_ptr ? std::string(button_ptr) : ""};
             atspi_handle_mouse_click(payload, state);
         }
     }
-    // THE NEW TRAP: Catching anything related to AT-SPI events
-    else if (interface_str.find("org.a11y.atspi.Event") != std::string::npos) {
-        FocusEventData event{
-            sender ? sender : "unknown",
-            path ? path : "unknown",
-            interface_str,
-            member_str,
-            signature ? signature : "none"
-        };
+    // THE FILTER: We only care about Focus events now. Block out the haters.
+    else if (interface_str == "org.a11y.atspi.Event.Focus" && member_str == "Focus") {
+        if (sender && path) {
+            AtSpiPath new_focus{sender, path};
 
-        // We are just logging this for now so we can figure out what 
-        // fresh hell GNOME is sending us before we try to unpack the variant array.
-        SPDLOG_DEBUG("[AT-SPI Spy] Caught Signal -> Interface: {}, Member: {}, Path: {}, Sender: {}, Signature: {}", 
-                     event.interface, event.member, event.object_path, event.sender_bus, event.signature);
+            // Limit the vector so it doesn't consume all your RAM. 
+            // 10 items is plenty for a "history".
+            if (state->focus_cache.size() >= 10) {
+                state->focus_cache.pop_back(); // Kill the oldest
+            }
+            
+            // Shove the new focus at the front so get_current_focus() works
+            state->focus_cache.insert(state->focus_cache.begin(), new_focus);
+
+            SPDLOG_INFO("🎯 FOCUS SECURED -> App: {}, Object: {}", new_focus.bus_name, new_focus.object_path);
+        }
     }
 
+    // Return 1 so systemd shuts up and doesn't reply with errors
     return 1;
 }
+	
 
 // Phase 1: The Wiretap Subscription (The completely silent, local way)
 auto atspi_register_eavesdrop(State* state) -> void {
