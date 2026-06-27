@@ -68,4 +68,8 @@ private:
     size_t focus_head = 0;  // Tracks the newest element
 };
 
+
+	// global functions
+	auto inject_pointer_event(Unchain::State& state, int32_t x, int32_t y, const std::string& button, bool is_press) -> void; 
+	
 }  // namespace Unchain

@@ -12,6 +12,64 @@
 
 namespace Unchain {
 
+auto inject_pointer_event(Unchain::State& state, int32_t x, int32_t y,
+                          const std::string& button, bool is_press) -> void {
+    if (!state.pointer_device) {
+        SPDLOG_ERROR(
+            "No virtual pointer device. Wayland compositor says no. We're "
+            "cooked.");
+        return;
+    }
+
+    // Decode the modern way. If they send garbage, default to left click.
+    uint32_t button_code = BTN_LEFT;
+    if (button == "right")
+        button_code = BTN_RIGHT;
+    else if (button == "middle")
+        button_code = BTN_MIDDLE;
+
+    SPDLOG_DEBUG("Injecting pointer event -> X:{} Y:{} Btn:{} Press:{}", x, y,
+                 button, is_press);
+
+    // 1. Take the wheel
+    ei_device_start_emulating(
+        state.pointer_device,
+        static_cast<uint32_t>(state.ei_sequence_number++));
+
+    // 2. Warp to the target
+    ei_device_pointer_motion_absolute(
+        state.pointer_device, static_cast<double>(x), static_cast<double>(y));
+
+    // 3. Press or Release
+    ei_device_button_button(state.pointer_device, button_code, is_press);
+
+    // 4. Generate timestamp because Wayland is needy
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t time_usec = (static_cast<uint64_t>(ts.tv_sec) * 1000000ULL) +
+                         (static_cast<uint64_t>(ts.tv_nsec) / 1000ULL);
+
+    // 5. Commit the frame
+    ei_device_frame(state.pointer_device, time_usec);
+
+    // 6. Give the wheel back.
+    ei_device_stop_emulating(state.pointer_device);
+
+    SPDLOG_DEBUG("Event shoved into libei. Slay.");
+}
+
+// The container for our inevitable disappointment when the data is wrong
+struct FocusEventData {
+    std::string sender_bus;
+    std::string object_path;
+    std::string interface;
+    std::string member;
+    std::string signature;
+};
+
+// payload and the handler function are still used to handle mouse click events
+// that are pushed onto the accessibility bus, which is no longer done by modern
+// orca. they have nothing to do with the /v1/simulate_click_focus endpoints
 struct MouseClickPayload {
     int32_t x;
     int32_t y;
@@ -75,14 +133,6 @@ auto atspi_handle_mouse_click(const MouseClickPayload& payload, State* state)
     SPDLOG_DEBUG("Chomp digested. Event shoved into libei.");
 }
 
-// The container for our inevitable disappointment when the data is wrong
-struct FocusEventData {
-    std::string sender_bus;
-    std::string object_path;
-    std::string interface;
-    std::string member;
-    std::string signature;
-};
 auto atspi_dispatch(sd_bus_message* m, void* userdata,
                     [[maybe_unused]] sd_bus_error* ret_error) -> int {
     auto* state = static_cast<State*>(userdata);
@@ -91,6 +141,54 @@ auto atspi_dispatch(sd_bus_message* m, void* userdata,
     const char* interface = sd_bus_message_get_interface(m);
     const char* path = sd_bus_message_get_path(m);
     const char* sender = sd_bus_message_get_sender(m);
+    const char* destination = sd_bus_message_get_destination(m);
+
+    // Get the complete signature (e.g., "siiva{sv}")
+    const char* signature = sd_bus_message_get_signature(m, 1);
+
+    // Decode the message type so you actually know what you're looking at
+    uint8_t type;
+    sd_bus_message_get_type(m, &type);
+    const char* type_str = "Unknown";
+    switch (type) {
+        case SD_BUS_MESSAGE_METHOD_CALL:
+            type_str = "Call";
+            break;
+        case SD_BUS_MESSAGE_METHOD_RETURN:
+            type_str = "Return";
+            break;
+        case SD_BUS_MESSAGE_METHOD_ERROR:
+            type_str = "Error";
+            break;
+        case SD_BUS_MESSAGE_SIGNAL:
+            type_str = "Signal";
+            break;
+    }
+
+    /* text version
+        auto vomit = spdlog::get("vomit_logger");
+        if (vomit) {
+            vomit->debug("[{}] {} -> {} | Int: {}, Mem: {}, Path: {}, Sig: {}",
+                         type_str, sender ? sender : "null",
+                         destination ? destination : "Broadcast",
+                         interface ? interface : "null", member ? member :
+       "null", path ? path : "null", signature ? signature : "empty");
+        }
+    */
+
+    auto vomit = spdlog::get(
+        "vomit");  // Make sure this matches the name in setup_logging
+    if (vomit) {
+        // Double braces {{ and }} escape the JSON brackets for the fmt library.
+        // We use a raw string literal R"()" so we don't have to escape the
+        // quotes.
+        vomit->debug(
+            R"({{"type": "{}", "sender": "{}", "destination": "{}", "interface": "{}", "member": "{}", "path": "{}", "signature": "{}"}})",
+            type_str, sender ? sender : "null",
+            destination ? destination : "Broadcast",
+            interface ? interface : "null", member ? member : "null",
+            path ? path : "null", signature ? signature : "empty");
+    }
 
     if (!member || !interface) return 1;
 
@@ -398,14 +496,16 @@ State::State() {
         sd_bus_message_unref(reply);
         sd_bus_flush_close_unref(session_bus);
         ei_unref(ei_ctx);
-        throw std::runtime_error("Failed to setup AT-SPI monitor bus. Massive L.");
+        throw std::runtime_error(
+            "Failed to setup AT-SPI monitor bus. Massive L.");
     }
     sd_bus_set_bus_client(atspi_bus, 1);
     if (sd_bus_start(atspi_bus) < 0) {
         sd_bus_message_unref(reply);
         sd_bus_flush_close_unref(session_bus);
         ei_unref(ei_ctx);
-        throw std::runtime_error("Failed to start the AT-SPI monitor bus. Cooked.");
+        throw std::runtime_error(
+            "Failed to start the AT-SPI monitor bus. Cooked.");
     }
 
     // --- CONNECTION 2: THE INTERROGATOR (QUERY) ---
@@ -423,18 +523,21 @@ State::State() {
         sd_bus_flush_close_unref(atspi_bus);
         sd_bus_flush_close_unref(session_bus);
         ei_unref(ei_ctx);
-        throw std::runtime_error("Failed to start the AT-SPI query bus. Mega cooked.");
+        throw std::runtime_error(
+            "Failed to start the AT-SPI query bus. Mega cooked.");
     }
 
     sd_bus_message_unref(reply);
 
     // --- THE FORGED BECOMEMONITOR HACK (ONLY ON BUS 1) ---
-    SPDLOG_INFO("Bypassing systemd and forging manual BecomeMonitor request...");
+    SPDLOG_INFO(
+        "Bypassing systemd and forging manual BecomeMonitor request...");
     sd_bus_message* m = nullptr;
     if (sd_bus_message_new_method_call(
             atspi_bus, &m, "org.freedesktop.DBus", "/org/freedesktop/DBus",
             "org.freedesktop.DBus.Monitoring", "BecomeMonitor") < 0) {
-        throw std::runtime_error("Failed to create BecomeMonitor message. Rip.");
+        throw std::runtime_error(
+            "Failed to create BecomeMonitor message. Rip.");
     }
 
     sd_bus_message_open_container(m, 'a', "s");
@@ -454,7 +557,8 @@ State::State() {
         SPDLOG_ERROR("BecomeMonitor failed: ", error.message);
         sd_bus_error_free(&error);
         sd_bus_message_unref(m);
-        throw std::runtime_error("Broker rejected our wiretap. Absolute clown behavior.");
+        throw std::runtime_error(
+            "Broker rejected our wiretap. Absolute clown behavior.");
     }
 
     sd_bus_message_unref(m);

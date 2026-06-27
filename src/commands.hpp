@@ -14,11 +14,11 @@ struct BoundingBox {
     int32_t height;
 
     // Calculates the absolute dead-center of the UI element
-    [[nodiscard]] auto center() const -> std::pair<int32_t, int32_t> {
+    [[nodiscard]]
+    auto center() const -> std::pair<int32_t, int32_t> {
         return {x + (width / 2), y + (height / 2)};
     }
 };
-	
 
 struct SimulateClickFocus {
     std::string button;

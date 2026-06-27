@@ -12,19 +12,22 @@
 #include <spdlog/async.h>
 #include <spdlog/sinks/stdout_color_sinks.h>  // Yes, the stderr sink is in this header. Don't ask me why, C++ is trash.
 #include <spdlog/spdlog.h>
+#include <spdlog/sinks/rotating_file_sink.h>
 #include <systemd/sd-bus.h>
 #include <thread>
 #include <unistd.h>
 
+
 auto setup_logging() -> void {
+    // 1. Initialize the thread pool for the async loggers
     spdlog::init_thread_pool(8192, 1);
 
-    // Force the default global logger to dump everything into stderr with
-    // colors
-    auto stderr_logger =
-        spdlog::stderr_color_mt<spdlog::async_factory>("console");
-    spdlog::set_default_logger(stderr_logger);
-
+    // 2. The Main Console Logger (Async + Thread-safe)
+    auto console_sink = std::make_shared<spdlog::sinks::stderr_color_sink_mt>();
+    auto console_logger = std::make_shared<spdlog::async_logger>(
+        "console", console_sink, spdlog::thread_pool(), spdlog::async_overflow_policy::block);
+    
+    // Set patterns and levels as you requested
     // Customize the format so it looks less depressing
     // [%Y-%m-%d %H:%M:%S.%e] = Timestamp with milliseconds
     // [%^%l%$] = Color-coded log level (INFO, ERR)
@@ -32,13 +35,27 @@ auto setup_logging() -> void {
     // %v = The actual message
     // %s = File name (short version, not the full miserable path)
     // %# = Line number
-    // spdlog::set_pattern("[%H:%M:%S.%e] [%^%l%$] [%s:%# %!] %v");
-    // %! = Function name
-    spdlog::set_pattern(
-        "[%^%l%$] %v [%s:%# %!][Thread %t][%Y-%m-%d-%H:%M:%S.%e]");
-    spdlog::set_level(spdlog::level::debug);
+    // spdlog::set_pattern("[%H:%M:%S.%e] [%^%l%$] [%s:%# %!] %v");	
+    console_logger->set_pattern("[%^%l%$] %v [%s:%# %!][Thread %t][%Y-%m-%d-%H:%M:%S.%e]");
+    console_logger->set_level(spdlog::level::debug);
+    
+    // Make this the default logger
+    spdlog::set_default_logger(console_logger);
 
-    SPDLOG_INFO("Logging started.");
+    // 3. The Vomit Logger (Async + Rotating file)
+    // 2MB max, 1 file rotation
+    auto vomit_sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>("/tmp/unchain_atspi.vomit.jsonl", 1024 * 1024 * 2, 1);
+    auto vomit_logger = std::make_shared<spdlog::async_logger>(
+        "vomit", vomit_sink, spdlog::thread_pool(), spdlog::async_overflow_policy::block);
+    
+    // Simple pattern for the vomit file since it doesn't need to be pretty
+    vomit_logger->set_pattern("%v"); 
+    vomit_logger->set_level(spdlog::level::debug);
+    
+    // Register so we can retrieve it globally in state.cpp
+    spdlog::register_logger(vomit_logger);
+
+    SPDLOG_INFO("Logging started. Main to stderr, AT-SPI strictly to /tmp/unchain_atspi.vomit.jsonl");
 }
 
 auto setup_server(Concurrent::Queue<Unchain::Command>& command_queue) -> void {
@@ -109,14 +126,34 @@ auto command_dispatch(Unchain::State& state, Unchain::Command& cmd) -> void {
     // Note: Passed cmd by non-const reference so we can modify the promise.
     std::visit(
         Unchain::overloaded{
-            [&state](const Unchain::SimulateClickFocus& s) {
-                SPDLOG_DEBUG("Command received: SimulateClickFocus. Button: {}, Press: {}.", s.button, s.is_press);
-                // TODO: Inject click
-            },
-            [&state](const Unchain::SimulateClickXY& s) {
-                SPDLOG_DEBUG("Command received: SimulateClickXY. X: {}, Y: {}.", s.x, s.y);
-                // TODO: Inject click
-            },
+[&state](const Unchain::SimulateClickFocus& s) {
+        SPDLOG_DEBUG("Command received: SimulateClickFocus. Button: {}, Press: {}", s.button, s.is_press);
+        
+        auto focus = state.get_current_focus();
+        if (!focus) {
+            SPDLOG_ERROR("Nothing is focused in the ring buffer. What am I supposed to click? The void?");
+            return;
+        }
+
+        auto bbox = state.get_bounding_box(*focus);
+        if (!bbox) {
+            SPDLOG_ERROR("Application refused to drop coordinates. So toxic. Aborting.");
+            return;
+        }
+
+        // Use the struct method you literally just asked for
+        auto [cx, cy] = bbox->center();
+        
+        // Pass it off to our shiny new injector
+        inject_pointer_event(state, cx, cy, s.button, s.is_press);
+    },
+    [&state](const Unchain::SimulateClickXY& s) {
+        SPDLOG_DEBUG("Command received: SimulateClickXY. X: {}, Y: {}. Blindly firing.", s.x, s.y);
+        
+        // Directly inject without AT-SPI interrogation
+        inject_pointer_event(state, s.x, s.y, s.button, s.is_press);
+    },
+
             [&state](const Unchain::QueryFocus& s) {
                 SPDLOG_DEBUG("Command received: QueryFocus. URL: {}.", s.callback_url);
                 // TODO: Query focus
