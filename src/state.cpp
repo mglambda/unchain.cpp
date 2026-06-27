@@ -72,7 +72,6 @@ struct FocusEventData {
     std::string member;
     std::string signature;
 };
-	
 auto atspi_dispatch(sd_bus_message* m, void* userdata,
                     [[maybe_unused]] sd_bus_error* ret_error) -> int {
     auto* state = static_cast<State*>(userdata);
@@ -87,34 +86,31 @@ auto atspi_dispatch(sd_bus_message* m, void* userdata,
     std::string member_str(member);
     std::string interface_str(interface);
 
-    // Keep the old mouse generation logic for debugging
+    // Keep the old mouse generation logic for debugging / legacy support
     if (member_str == "GenerateMouseEvent") {
-        int32_t x = 0, y = 0;
+        int32_t x = 0;
+        int32_t y = 0;
         const char* button_ptr = nullptr;
         if (sd_bus_message_read(m, "iis", &x, &y, &button_ptr) >= 0) {
             MouseClickPayload payload{x, y, button_ptr ? std::string(button_ptr) : ""};
             atspi_handle_mouse_click(payload, state);
+        } else {
+            SPDLOG_ERROR("[AT] Failed to unpack GenerateMouseEvent. Shocker.");
         }
     }
-    // THE FILTER: We only care about Focus events now. Block out the haters.
+    // THE NEW TRAP: Catching Focus events and shoving them into the ring buffer
     else if (interface_str == "org.a11y.atspi.Event.Focus" && member_str == "Focus") {
         if (sender && path) {
-            AtSpiPath new_focus{sender, path};
-
-            // Limit the vector so it doesn't consume all your RAM. 
-            // 10 items is plenty for a "history".
-            if (state->focus_cache.size() >= 10) {
-                state->focus_cache.pop_back(); // Kill the oldest
-            }
-            
-            // Shove the new focus at the front so get_current_focus() works
-            state->focus_cache.insert(state->focus_cache.begin(), new_focus);
-
+            Unchain::AtSpiPath new_focus{std::string(sender), std::string(path)};
             SPDLOG_INFO("🎯 FOCUS SECURED -> App: {}, Object: {}", new_focus.bus_name, new_focus.object_path);
+            
+            // Clean encapsulation. Zero memory shifting. Beautiful. 
+            // Enjoy it before the compositor inevitably crashes.
+            state->update_focus(std::move(new_focus));
         }
     }
 
-    // Return 1 so systemd shuts up and doesn't reply with errors
+    // Always return 1 so systemd shuts up and doesn't spam error replies
     return 1;
 }
 	
