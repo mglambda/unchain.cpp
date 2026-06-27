@@ -92,9 +92,10 @@ auto setup_server(Concurrent::Queue<Unchain::Command>& command_queue) -> void {
             // highly probable.
             oatpp::base::Environment::destroy();
 
-        } catch (const std::exception& e) {
-            SPDLOG_ERROR("The web server thread violently collapsed: {}",
-                         e.what());
+} catch (const std::exception& e) {
+            SPDLOG_ERROR("The web server thread violently collapsed: {}", e.what());
+            SPDLOG_CRITICAL("The API is dead, so this daemon is useless. Committing seppuku.");
+            std::exit(1); // Take the whole process down immediately.
         }
     }).detach();  // Detach is mandatory so the thread object going out of scope
                   // doesn't kill the app.
