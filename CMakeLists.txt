@@ -56,6 +56,6 @@ if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     )
 endif()
 
+target_compile_options(${PROJECT_NAME} PRIVATE -Wall -Wextra -Wpedantic -Werror -Wno-unused-parameter)
 
-target_compile_options(${PROJECT_NAME} PRIVATE -Wall -Wextra -Wpedantic -Werror)
 

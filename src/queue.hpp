@@ -5,6 +5,7 @@
 #include <mutex>
 #include <queue>
 #include <thread>
+#include <optional>
 
 namespace Concurrent {
 
@@ -40,13 +41,26 @@ public:
         queue_.pop();
     }
 
-    bool try_pop(T& item) {
+
+    std::optional<T> try_pop() {
+        std::unique_lock<std::mutex> mlock(mutex_);
+        if (queue_.empty()) {
+            return std::nullopt; // Literally nothing, much like my will to live.
+        }
+        
+        auto item = std::move(queue_.front());
+        queue_.pop();
+        return item; // Implicitly wraps it in an optional. 
+    }
+	
+    bool pop_emplace(T& item) {
         std::unique_lock<std::mutex> mlock(mutex_);
         if (queue_.empty()) return false;
         item = std::move(queue_.front());
         queue_.pop();
         return true;
     }
+
     void push(const T& item) {
         std::unique_lock<std::mutex> mlock(mutex_);
         queue_.push(item);
