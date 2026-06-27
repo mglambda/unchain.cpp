@@ -1,5 +1,5 @@
 #pragma once
-
+#include "commands.hpp"
 #include <array>
 #include <libei.h>
 #include <optional>
@@ -26,6 +26,9 @@ public:
     State(State&& other) noexcept;
     State& operator=(State&& other) noexcept;
     ~State();
+
+    auto get_bounding_box(const AtSpiPath& target)
+        -> std::optional<BoundingBox>;
 
     auto wait_for_device() -> void;
 

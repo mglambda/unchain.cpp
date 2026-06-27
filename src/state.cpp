@@ -1,10 +1,10 @@
-#include <spdlog/async.h>
-#include <spdlog/sinks/stdout_color_sinks.h>  // Yes, the stderr sink is in this header. Don't ask me why, C++ is trash.
-#include <spdlog/spdlog.h>
 #include "state.hpp"
 #include <cstdlib>
 #include <iostream>
 #include <linux/input-event-codes.h>
+#include <spdlog/async.h>
+#include <spdlog/sinks/stdout_color_sinks.h>  // Yes, the stderr sink is in this header. Don't ask me why, C++ is trash.
+#include <spdlog/spdlog.h>
 #include <stdexcept>
 #include <string>
 #include <time.h>
@@ -17,31 +17,43 @@ struct MouseClickPayload {
     int32_t y;
     std::string button;
 };
-	
-auto atspi_handle_mouse_click(const MouseClickPayload& payload,
-                              State* state) -> void {
+
+auto atspi_handle_mouse_click(const MouseClickPayload& payload, State* state)
+    -> void {
     SPDLOG_DEBUG("Executing click at X:{} Y:{} Button:{}", payload.x, payload.y,
                  payload.button);
 
     // 1. Reality Check
     if (!state->pointer_device) {
-        SPDLOG_ERROR("We don't have a virtual pointer device yet. The compositor is starving us.");
+        SPDLOG_ERROR(
+            "We don't have a virtual pointer device yet. The compositor is "
+            "starving us.");
         return;
     }
 
-    // --- THE FIX --- 
-    // You must explicitly tell the compositor you are taking control of the pointer.
-    ei_device_start_emulating(state->pointer_device, static_cast<uint32_t>(state->ei_sequence_number++));
+    // --- THE FIX ---
+    // You must explicitly tell the compositor you are taking control of the
+    // pointer.
+    ei_device_start_emulating(
+        state->pointer_device,
+        static_cast<uint32_t>(state->ei_sequence_number++));
 
     // 2. Warp the Pointer
-    ei_device_pointer_motion_absolute(state->pointer_device, static_cast<double>(payload.x), static_cast<double>(payload.y));
+    ei_device_pointer_motion_absolute(state->pointer_device,
+                                      static_cast<double>(payload.x),
+                                      static_cast<double>(payload.y));
 
     // 3. Decode the Cursed AT-SPI String
     uint32_t button_code = 0;
     bool is_press = false;
 
-    if (payload.button == "b1p") { button_code = BTN_LEFT; is_press = true; }
-    else if (payload.button == "b1r") { button_code = BTN_LEFT; is_press = false; }
+    if (payload.button == "b1p") {
+        button_code = BTN_LEFT;
+        is_press = true;
+    } else if (payload.button == "b1r") {
+        button_code = BTN_LEFT;
+        is_press = false;
+    }
     // ... [keep the rest of your decoding logic here] ...
 
     // 4. Click the Button
@@ -50,19 +62,18 @@ auto atspi_handle_mouse_click(const MouseClickPayload& payload,
     // 5. Generate a Monotonic Timestamp
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    uint64_t time_usec = (static_cast<uint64_t>(ts.tv_sec) * 1000000ULL) + (static_cast<uint64_t>(ts.tv_nsec) / 1000ULL);
+    uint64_t time_usec = (static_cast<uint64_t>(ts.tv_sec) * 1000000ULL) +
+                         (static_cast<uint64_t>(ts.tv_nsec) / 1000ULL);
 
     // 6. Commit the Frame
     ei_device_frame(state->pointer_device, time_usec);
-    
+
     // --- THE FIX PART 2 ---
     // Relinquish control so the real mouse can work again.
     ei_device_stop_emulating(state->pointer_device);
-    
+
     SPDLOG_DEBUG("Chomp digested. Event shoved into libei.");
 }
-	
-
 
 // The container for our inevitable disappointment when the data is wrong
 struct FocusEventData {
@@ -75,7 +86,7 @@ struct FocusEventData {
 auto atspi_dispatch(sd_bus_message* m, void* userdata,
                     [[maybe_unused]] sd_bus_error* ret_error) -> int {
     auto* state = static_cast<State*>(userdata);
-    
+
     const char* member = sd_bus_message_get_member(m);
     const char* interface = sd_bus_message_get_interface(m);
     const char* path = sd_bus_message_get_path(m);
@@ -92,19 +103,23 @@ auto atspi_dispatch(sd_bus_message* m, void* userdata,
         int32_t y = 0;
         const char* button_ptr = nullptr;
         if (sd_bus_message_read(m, "iis", &x, &y, &button_ptr) >= 0) {
-            MouseClickPayload payload{x, y, button_ptr ? std::string(button_ptr) : ""};
+            MouseClickPayload payload{
+                x, y, button_ptr ? std::string(button_ptr) : ""};
             atspi_handle_mouse_click(payload, state);
         } else {
             SPDLOG_ERROR("[AT] Failed to unpack GenerateMouseEvent. Shocker.");
         }
     }
     // THE NEW TRAP: Catching Focus events and shoving them into the ring buffer
-    else if (interface_str == "org.a11y.atspi.Event.Focus" && member_str == "Focus") {
+    else if (interface_str == "org.a11y.atspi.Event.Focus" &&
+             member_str == "Focus") {
         if (sender && path) {
-            Unchain::AtSpiPath new_focus{std::string(sender), std::string(path)};
-            SPDLOG_INFO("🎯 FOCUS SECURED -> App: {}, Object: {}", new_focus.bus_name, new_focus.object_path);
-            
-            // Clean encapsulation. Zero memory shifting. Beautiful. 
+            Unchain::AtSpiPath new_focus{std::string(sender),
+                                         std::string(path)};
+            SPDLOG_DEBUG("🎯 FOCUS SECURED -> App: {}, Object: {}",
+                         new_focus.bus_name, new_focus.object_path);
+
+            // Clean encapsulation. Zero memory shifting. Beautiful.
             // Enjoy it before the compositor inevitably crashes.
             state->update_focus(std::move(new_focus));
         }
@@ -113,7 +128,6 @@ auto atspi_dispatch(sd_bus_message* m, void* userdata,
     // Always return 1 so systemd shuts up and doesn't spam error replies
     return 1;
 }
-	
 
 // Phase 1: The Wiretap Subscription (The completely silent, local way)
 auto atspi_register_eavesdrop(State* state) -> void {
@@ -337,7 +351,6 @@ auto xdg_desktop_handshake(sd_bus* bus) -> int {
     return ei_fd;
 }
 
-
 // --- Your Actual Constructor ---
 State::State() {
     // --- 1. Initialize libei ---
@@ -403,27 +416,34 @@ State::State() {
 
     sd_bus_message_unref(reply);
 
-
-// --- THE FORGED BECOMEMONITOR HACK ---
-    SPDLOG_INFO("Bypassing systemd and forging manual BecomeMonitor request...");
+    // --- THE FORGED BECOMEMONITOR HACK ---
+    SPDLOG_INFO(
+        "Bypassing systemd and forging manual BecomeMonitor request...");
     sd_bus_message* m = nullptr;
     if (sd_bus_message_new_method_call(
             atspi_bus, &m, "org.freedesktop.DBus", "/org/freedesktop/DBus",
             "org.freedesktop.DBus.Monitoring", "BecomeMonitor") < 0) {
-        throw std::runtime_error("Failed to create BecomeMonitor message. Rip.");
+        throw std::runtime_error(
+            "Failed to create BecomeMonitor message. Rip.");
     }
 
     sd_bus_message_open_container(m, 'a', "s");
     // Keep our old device controller wiretap
-    sd_bus_message_append(m, "s", "eavesdrop='true',interface='org.a11y.atspi.DeviceEventController'");
-    
+    sd_bus_message_append(
+        m, "s",
+        "eavesdrop='true',interface='org.a11y.atspi.DeviceEventController'");
+
     // THE NEW HOOKS: Begging the broker for state changes and focus events
-    sd_bus_message_append(m, "s", "eavesdrop='true',type='signal',interface='org.a11y.atspi.Event.Object'");
-    sd_bus_message_append(m, "s", "eavesdrop='true',type='signal',interface='org.a11y.atspi.Event.Focus'");
-    
+    sd_bus_message_append(m, "s",
+                          "eavesdrop='true',type='signal',interface='org.a11y."
+                          "atspi.Event.Object'");
+    sd_bus_message_append(m, "s",
+                          "eavesdrop='true',type='signal',interface='org.a11y."
+                          "atspi.Event.Focus'");
+
     sd_bus_message_close_container(m);
 
-    sd_bus_message_append(m, "u", 0); // Flags
+    sd_bus_message_append(m, "u", 0);  // Flags
 
     if (sd_bus_call(atspi_bus, m, 0, &error, nullptr) < 0) {
         SPDLOG_ERROR("BecomeMonitor failed: ", error.message);
@@ -607,5 +627,53 @@ auto State::wait_for_device() -> void {
         }
     }
 }
-	
-} // end namespace
+
+auto State::get_bounding_box(const AtSpiPath& target)
+    -> std::optional<BoundingBox> {
+    sd_bus_error error = SD_BUS_ERROR_NULL;
+    sd_bus_message* reply = nullptr;
+
+    SPDLOG_DEBUG("Interrogating {} at {} for bounding box...", target.bus_name,
+                 target.object_path);
+
+    // The arguments for GetExtents:
+    // "u" (uint32) -> 0 means ATSPI_COORD_TYPE_SCREEN (absolute screen
+    // coordinates)
+    int res = sd_bus_call_method(
+        atspi_bus, target.bus_name.c_str(), target.object_path.c_str(),
+        "org.a11y.atspi.Component", "GetExtents", &error, &reply, "u", 0);
+
+    if (res < 0) {
+        SPDLOG_ERROR("GetExtents completely failed for {}: {}",
+                     target.object_path, error.message);
+        sd_bus_error_free(&error);
+        return std::nullopt;
+    }
+
+    int32_t x = 0, y = 0, w = 0, h = 0;
+
+    // AT-SPI standard dictates it returns a struct containing 4 ints: (iiii)
+    res = sd_bus_message_read(reply, "(iiii)", &x, &y, &w, &h);
+
+    if (res < 0) {
+        // GNOME developers apparently can't read their own specs.
+        // Rewind the tape and try reading them as flat ints because the
+        // ecosystem is garbage.
+        sd_bus_message_rewind(reply, true);
+        res = sd_bus_message_read(reply, "iiii", &x, &y, &w, &h);
+    }
+
+    // Free the reply message so we don't leak memory and crash the system
+    sd_bus_message_unref(reply);
+
+    if (res < 0) {
+        SPDLOG_ERROR(
+            "Failed to unpack the bounding box payload. Wayland strikes again, "
+            "no cap.");
+        return std::nullopt;
+    }
+
+    SPDLOG_DEBUG("Extents acquired -> X:{} Y:{} W:{} H:{}", x, y, w, h);
+    return BoundingBox{x, y, w, h};
+}
+}  // namespace Unchain

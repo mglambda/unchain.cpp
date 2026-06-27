@@ -7,6 +7,14 @@
 
 namespace Unchain {
 
+// The shared coordinate struct for when we actually want to aim
+struct BoundingBox {
+    int32_t x;
+    int32_t y;
+    int32_t width;
+    int32_t height;
+};
+
 // Data Constructors
 struct SimulateClickFocus {
     std::string button;  // Rip MouseButton, you won't be missed.
