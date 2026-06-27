@@ -1,13 +1,13 @@
-#ifndef __COMMANDS_HPP__
-#define __COMMANDS_HPP__
+#pragma once
 
-#include <cstdint>
+#include <future>
+#include <memory>
+#include <optional>
 #include <string>
 #include <variant>
 
 namespace Unchain {
 
-// The shared coordinate struct for when we actually want to aim
 struct BoundingBox {
     int32_t x;
     int32_t y;
@@ -15,10 +15,15 @@ struct BoundingBox {
     int32_t height;
 };
 
-// Data Constructors
 struct SimulateClickFocus {
-    std::string button;  // Rip MouseButton, you won't be missed.
+    std::string button;
     bool is_press;
+};
+
+struct GetBoundingBox {
+    // No more shared_ptr. Just the promise itself.
+    // The variant will handle the move-only semantics for us.
+    std::promise<std::optional<BoundingBox>> promise;
 };
 
 struct SimulateClickXY {
@@ -33,7 +38,8 @@ struct QueryFocus {
 };
 
 // The Sum Type
-using Command = std::variant<SimulateClickFocus, SimulateClickXY, QueryFocus>;
+using Command = std::variant<SimulateClickFocus, SimulateClickXY, QueryFocus,
+                             GetBoundingBox>;
 
 // Pattern matching boilerplate
 template <class... Ts>
@@ -44,5 +50,3 @@ template <class... Ts>
 overloaded(Ts...) -> overloaded<Ts...>;
 
 }  // namespace Unchain
-
-#endif

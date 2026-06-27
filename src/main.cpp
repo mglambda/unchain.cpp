@@ -104,39 +104,40 @@ auto setup_server(Concurrent::Queue<Unchain::Command>& command_queue) -> void {
                   // doesn't kill the app.
 }
 
-auto command_dispatch(Unchain::State& state, const Unchain::Command& cmd)
-    -> void {
-    // std::visit is literally just a glorified switch statement for variants.
-    // We pass the overloaded struct full of lambdas, and it picks the right
-    // one.
+auto command_dispatch(Unchain::State& state, Unchain::Command& cmd) -> void {
+    // std::visit is just a switch statement for variants.
+    // Note: Passed cmd by non-const reference so we can modify the promise.
     std::visit(
         Unchain::overloaded{
-            [&state]([[maybe_unused]]const Unchain::SimulateClickFocus& s) {
-                SPDLOG_DEBUG(
-                    "Command received: SimulateClickFocus. Button: {}, Press: "
-                    "{}. "
-                    "Like whatever, let's pretend we know what's focused.",
-                    s.button, s.is_press);
-
-                // TODO: Query D-Bus for the currently focused element's X/Y
-                // and violently shove it into state.ei_ctx.
+            [&state](const Unchain::SimulateClickFocus& s) {
+                SPDLOG_DEBUG("Command received: SimulateClickFocus. Button: {}, Press: {}.", s.button, s.is_press);
+                // TODO: Inject click
             },
             [&state](const Unchain::SimulateClickXY& s) {
-                SPDLOG_DEBUG(
-                    "Command received: SimulateClickXY. X: {}, Y: {}. "
-                    "Blindly firing missiles into the void, no cap.",
-                    s.x, s.y);
-
-                // TODO: Just directly call the libei injection functions here.
+                SPDLOG_DEBUG("Command received: SimulateClickXY. X: {}, Y: {}.", s.x, s.y);
+                // TODO: Inject click
             },
             [&state](const Unchain::QueryFocus& s) {
-                SPDLOG_DEBUG(
-                    "Command received: QueryFocus. Callback URL: {}. "
-                    "Because apparently we are a web scraper now.",
-                    s.callback_url);
+                SPDLOG_DEBUG("Command received: QueryFocus. URL: {}.", s.callback_url);
+                // TODO: Query focus
+            },
+            [&state](Unchain::GetBoundingBox& g) {
+                SPDLOG_DEBUG("Command received: GetBoundingBox.");
+                
+                // 1. Get current focus from our ring buffer
+                auto current_focus = state.get_current_focus();
+                
+                if (!current_focus) {
+                    SPDLOG_ERROR("GetBoundingBox failed: No focus currently in cache.");
+                    g.promise.set_value(std::nullopt);
+                    return;
+                }
 
-                // TODO: Ask D-Bus what's focused and fire an HTTP POST back to
-                // the python script.
+                // 2. Synchronously interrogate D-Bus for the coordinates
+                auto bbox = state.get_bounding_box(*current_focus);
+                
+                // 3. Fulfill the future so the web thread wakes up
+                g.promise.set_value(bbox);
             }},
         cmd);
 }
