@@ -1,17 +1,16 @@
-#define SPDLOG_ACTIVE_LEVEL SPDLOG_LEVEL_DEBUG
+#include <spdlog/async.h>
+#include <spdlog/sinks/stdout_color_sinks.h>  // Yes, the stderr sink is in this header. Don't ask me why, C++ is trash.
+#include <spdlog/spdlog.h>
 #include "state.hpp"
 #include <cstdlib>
 #include <iostream>
 #include <linux/input-event-codes.h>
-#include <spdlog/async.h>
-#include <spdlog/sinks/stdout_color_sinks.h>  // Yes, the stderr sink is in this header. Don't ask me why, C++ is trash.
-#include <spdlog/spdlog.h>
 #include <stdexcept>
 #include <string>
 #include <time.h>
 #include <unistd.h>
 
-namespace {
+namespace Unchain {
 
 struct MouseClickPayload {
     int32_t x;
@@ -324,7 +323,7 @@ auto xdg_desktop_handshake(sd_bus* bus) -> int {
 
     return ei_fd;
 }
-}  // End anonymous namespace
+
 
 // --- Your Actual Constructor ---
 State::State() {
@@ -597,3 +596,5 @@ auto State::wait_for_device() -> void {
         }
     }
 }
+	
+} // end namespace

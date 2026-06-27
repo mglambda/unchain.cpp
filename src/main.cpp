@@ -1,5 +1,5 @@
-#define SPDLOG_ACTIVE_LEVEL SPDLOG_LEVEL_DEBUG
 #include "commands.hpp"
+#include "server.hpp"
 #include "queue.hpp"
 #include "state.hpp"
 #include <iostream>
@@ -43,7 +43,7 @@ auto main() -> int {
 
         // This spins up the context, steals the AT-SPI address, and links
         // everything
-        State state;
+		Unchain::State state;
 
         // Block until GNOME / Niri actually grants us a virtual device
         state.wait_for_device();
@@ -66,11 +66,11 @@ auto main() -> int {
 
             // Ripping the raw event flags straight from the kernel
             short libei_revents =
-                fds[static_cast<size_t>(State::PollIndex::Libei)].revents;
+                fds[static_cast<size_t>(Unchain::State::PollIndex::Libei)].revents;
             short session_revents =
-                fds[static_cast<size_t>(State::PollIndex::SessionBus)].revents;
+                fds[static_cast<size_t>(Unchain::State::PollIndex::SessionBus)].revents;
             short atspi_revents =
-                fds[static_cast<size_t>(State::PollIndex::AtSpiBus)].revents;
+                fds[static_cast<size_t>(Unchain::State::PollIndex::AtSpiBus)].revents;
 
             // --- 1. Handle Libei Events ---
             if (libei_revents & POLLIN) {

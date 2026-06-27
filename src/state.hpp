@@ -6,6 +6,8 @@
 #include <stdexcept>
 #include <systemd/sd-bus.h>
 
+namespace Unchain {
+	
 class State {
 public:
     enum class PollIndex : size_t {
@@ -34,3 +36,5 @@ public:
         nullptr;  // Renamed so you don't completely lose the plot
     sd_bus* atspi_bus = nullptr;  // The dedicated AT-SPI connection
 };
+
+} // end namespace
