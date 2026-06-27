@@ -7,7 +7,7 @@
 #include <systemd/sd-bus.h>
 
 namespace Unchain {
-	
+
 class State {
 public:
     enum class PollIndex : size_t {
@@ -32,9 +32,8 @@ public:
     struct ei_device* pointer_device = nullptr;
     uint32_t ei_sequence_number = 1;
 
-    sd_bus* session_bus =
-        nullptr;  // Renamed so you don't completely lose the plot
+    sd_bus* session_bus = nullptr;
     sd_bus* atspi_bus = nullptr;  // The dedicated AT-SPI connection
 };
 
-} // end namespace
+}  // namespace Unchain
