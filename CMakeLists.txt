@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.16)
 project(unchain VERSION 1.0.0 LANGUAGES CXX)
 
+# Force Debug mode by default because typing -D is apparently too hard
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE "Debug" CACHE STRING "Choose the type of build." FORCE)
+endif()
+
+
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)

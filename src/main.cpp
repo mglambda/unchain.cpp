@@ -82,7 +82,7 @@ auto setup_server(Concurrent::Queue<Unchain::Command>& command_queue) -> void {
                                           connectionHandler);
 
             SPDLOG_INFO(
-                "HTTP API is live on port 9123. Send payloads or don't. I "
+                "HTTP API is live on port 8123. Send payloads or don't. I "
                 "literally don't care.");
 
             // 7. Run the server (this blocks the thread forever)
@@ -116,7 +116,7 @@ auto command_dispatch(Unchain::State& state, const Unchain::Command& cmd)
                     "Command received: SimulateClickFocus. Button: {}, Press: "
                     "{}. "
                     "Like whatever, let's pretend we know what's focused.",
-                    static_cast<int>(s.button), s.is_press);
+                    s.button, s.is_press);
 
                 // TODO: Query D-Bus for the currently focused element's X/Y
                 // and violently shove it into state.ei_ctx.

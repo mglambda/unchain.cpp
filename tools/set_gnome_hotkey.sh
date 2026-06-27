@@ -3,7 +3,7 @@
 # --- Configuration ---
 # 1. Dynamically get the directory where this script is located
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-COMMAND_PATH="$SCRIPT_DIR/simulate_click.py"
+COMMAND_PATH="$SCRIPT_DIR/simulate_click_focus.py"
 
 # 2. Define the trigger hotkey
 # Note: Do not bind this to super as some desktops (gnome) will shift focus to the activity bar, making you click on it instead of your target
