@@ -63,42 +63,56 @@ auto atspi_handle_mouse_click(const MouseClickPayload& payload,
 	
 
 
+// The container for our inevitable disappointment when the data is wrong
+struct FocusEventData {
+    std::string sender_bus;
+    std::string object_path;
+    std::string interface;
+    std::string member;
+    std::string signature;
+};
+
 auto atspi_dispatch(sd_bus_message* m, void* userdata,
                     [[maybe_unused]] sd_bus_error* ret_error) -> int {
     auto* state = static_cast<State*>(userdata);
+    
     const char* member = sd_bus_message_get_member(m);
+    const char* interface = sd_bus_message_get_interface(m);
+    const char* path = sd_bus_message_get_path(m);
+    const char* sender = sd_bus_message_get_sender(m);
+    const char* signature = sd_bus_message_get_signature(m, 1);
 
-    // If there's no member name, just eat it and move on
-    if (!member) return 1;
+    if (!member || !interface) return 1;
 
     std::string member_str(member);
+    std::string interface_str(interface);
 
+    // Keep the old mouse generation logic
     if (member_str == "GenerateMouseEvent") {
         int32_t x = 0;
         int32_t y = 0;
         const char* button_ptr = nullptr;
-
-        // Unpack the payload using the D-Bus signature 'iis' (int32, int32,
-        // string)
         if (sd_bus_message_read(m, "iis", &x, &y, &button_ptr) >= 0) {
-            MouseClickPayload payload{
-                x, y, button_ptr ? std::string(button_ptr) : ""};
-
-            // Route it to the clean callback
+            MouseClickPayload payload{x, y, button_ptr ? std::string(button_ptr) : ""};
             atspi_handle_mouse_click(payload, state);
-        } else {
-            SPDLOG_ERROR("[AT] Failed to unpack GenerateMouseEvent. Shocker.");
         }
     }
-    // Add more 'else if' blocks here when you inevitably want to handle
-    // keyboard events
-    else {
-        // Uncomment this if you want to be tortured by the sync noise again
-        // std::cout << "[AT] Ignored: " << member_str << std::endl;
+    // THE NEW TRAP: Catching anything related to AT-SPI events
+    else if (interface_str.find("org.a11y.atspi.Event") != std::string::npos) {
+        FocusEventData event{
+            sender ? sender : "unknown",
+            path ? path : "unknown",
+            interface_str,
+            member_str,
+            signature ? signature : "none"
+        };
+
+        // We are just logging this for now so we can figure out what 
+        // fresh hell GNOME is sending us before we try to unpack the variant array.
+        SPDLOG_DEBUG("[AT-SPI Spy] Caught Signal -> Interface: {}, Member: {}, Path: {}, Sender: {}, Signature: {}", 
+                     event.interface, event.member, event.object_path, event.sender_bus, event.signature);
     }
 
-    // THE BLACK HOLE: Always return 1 to prevent systemd from sending error
-    // replies
     return 1;
 }
 
@@ -390,29 +404,27 @@ State::State() {
 
     sd_bus_message_unref(reply);
 
-    // --- THE FORGED BECOMEMONITOR HACK ---
-    SPDLOG_INFO(
-        "Bypassing systemd and forging manual BecomeMonitor request...");
 
+// --- THE FORGED BECOMEMONITOR HACK ---
+    SPDLOG_INFO("Bypassing systemd and forging manual BecomeMonitor request...");
     sd_bus_message* m = nullptr;
-
     if (sd_bus_message_new_method_call(
             atspi_bus, &m, "org.freedesktop.DBus", "/org/freedesktop/DBus",
             "org.freedesktop.DBus.Monitoring", "BecomeMonitor") < 0) {
-        throw std::runtime_error(
-            "Failed to create BecomeMonitor message. Rip.");
+        throw std::runtime_error("Failed to create BecomeMonitor message. Rip.");
     }
 
-    // The Magic Word: Eavesdrop=true forces the broker to leak private unicast
-    // DMs to us
     sd_bus_message_open_container(m, 'a', "s");
-    sd_bus_message_append(
-        m, "s",
-        "eavesdrop='true',interface='org.a11y.atspi.DeviceEventController'");
+    // Keep our old device controller wiretap
+    sd_bus_message_append(m, "s", "eavesdrop='true',interface='org.a11y.atspi.DeviceEventController'");
+    
+    // THE NEW HOOKS: Begging the broker for state changes and focus events
+    sd_bus_message_append(m, "s", "eavesdrop='true',type='signal',interface='org.a11y.atspi.Event.Object'");
+    sd_bus_message_append(m, "s", "eavesdrop='true',type='signal',interface='org.a11y.atspi.Event.Focus'");
+    
     sd_bus_message_close_container(m);
 
-    // Flags (0)
-    sd_bus_message_append(m, "u", 0);
+    sd_bus_message_append(m, "u", 0); // Flags
 
     if (sd_bus_call(atspi_bus, m, 0, &error, nullptr) < 0) {
         SPDLOG_ERROR("BecomeMonitor failed: ", error.message);
