@@ -370,7 +370,7 @@ State::State() {
     sd_bus_message* reply = nullptr;
     const char* a11y_address = nullptr;
 
-    // We ask the main session bus where the accessibility bus is hiding
+    // Ask the main session bus where the accessibility bus is hiding
     if (sd_bus_call_method(session_bus, "org.a11y.Bus", "/org/a11y/bus",
                            "org.a11y.Bus", "GetAddress", &error, &reply,
                            "") < 0) {
@@ -383,7 +383,6 @@ State::State() {
         throw std::runtime_error("No AT-SPI bus. It's so over.");
     }
 
-    // Extract the socket string from the reply
     if (sd_bus_message_read(reply, "s", &a11y_address) < 0) {
         sd_bus_message_unref(reply);
         sd_bus_flush_close_unref(session_bus);
@@ -393,64 +392,69 @@ State::State() {
 
     SPDLOG_INFO("Target acquired: {}", a11y_address);
 
-    // Spin up the new connection using the stolen address
+    // --- CONNECTION 1: THE WIRETAP (MONITOR) ---
     if (sd_bus_new(&atspi_bus) < 0 ||
         sd_bus_set_address(atspi_bus, a11y_address) < 0) {
         sd_bus_message_unref(reply);
         sd_bus_flush_close_unref(session_bus);
         ei_unref(ei_ctx);
-        throw std::runtime_error(
-            "Failed to setup AT-SPI bus object. Massive L.");
+        throw std::runtime_error("Failed to setup AT-SPI monitor bus. Massive L.");
     }
-
-    // D-Bus is needy. We must explicitly tell sd-bus to act as a client
     sd_bus_set_bus_client(atspi_bus, 1);
-
     if (sd_bus_start(atspi_bus) < 0) {
         sd_bus_message_unref(reply);
         sd_bus_flush_close_unref(session_bus);
         ei_unref(ei_ctx);
-        throw std::runtime_error(
-            "Failed to start the AT-SPI bus. We are cooked.");
+        throw std::runtime_error("Failed to start the AT-SPI monitor bus. Cooked.");
+    }
+
+    // --- CONNECTION 2: THE INTERROGATOR (QUERY) ---
+    if (sd_bus_new(&atspi_bus_query) < 0 ||
+        sd_bus_set_address(atspi_bus_query, a11y_address) < 0) {
+        sd_bus_message_unref(reply);
+        sd_bus_flush_close_unref(atspi_bus);
+        sd_bus_flush_close_unref(session_bus);
+        ei_unref(ei_ctx);
+        throw std::runtime_error("Failed to setup AT-SPI query bus. Double L.");
+    }
+    sd_bus_set_bus_client(atspi_bus_query, 1);
+    if (sd_bus_start(atspi_bus_query) < 0) {
+        sd_bus_message_unref(reply);
+        sd_bus_flush_close_unref(atspi_bus);
+        sd_bus_flush_close_unref(session_bus);
+        ei_unref(ei_ctx);
+        throw std::runtime_error("Failed to start the AT-SPI query bus. Mega cooked.");
     }
 
     sd_bus_message_unref(reply);
 
-    // --- THE FORGED BECOMEMONITOR HACK ---
-    SPDLOG_INFO(
-        "Bypassing systemd and forging manual BecomeMonitor request...");
+    // --- THE FORGED BECOMEMONITOR HACK (ONLY ON BUS 1) ---
+    SPDLOG_INFO("Bypassing systemd and forging manual BecomeMonitor request...");
     sd_bus_message* m = nullptr;
     if (sd_bus_message_new_method_call(
             atspi_bus, &m, "org.freedesktop.DBus", "/org/freedesktop/DBus",
             "org.freedesktop.DBus.Monitoring", "BecomeMonitor") < 0) {
-        throw std::runtime_error(
-            "Failed to create BecomeMonitor message. Rip.");
+        throw std::runtime_error("Failed to create BecomeMonitor message. Rip.");
     }
 
     sd_bus_message_open_container(m, 'a', "s");
-    // Keep our old device controller wiretap
     sd_bus_message_append(
         m, "s",
         "eavesdrop='true',interface='org.a11y.atspi.DeviceEventController'");
-
-    // THE NEW HOOKS: Begging the broker for state changes and focus events
     sd_bus_message_append(m, "s",
                           "eavesdrop='true',type='signal',interface='org.a11y."
                           "atspi.Event.Object'");
     sd_bus_message_append(m, "s",
                           "eavesdrop='true',type='signal',interface='org.a11y."
                           "atspi.Event.Focus'");
-
     sd_bus_message_close_container(m);
-
     sd_bus_message_append(m, "u", 0);  // Flags
 
     if (sd_bus_call(atspi_bus, m, 0, &error, nullptr) < 0) {
         SPDLOG_ERROR("BecomeMonitor failed: ", error.message);
         sd_bus_error_free(&error);
         sd_bus_message_unref(m);
-        throw std::runtime_error(
-            "Broker rejected our wiretap. Absolute clown behavior.");
+        throw std::runtime_error("Broker rejected our wiretap. Absolute clown behavior.");
     }
 
     sd_bus_message_unref(m);
@@ -462,6 +466,7 @@ State::State() {
     if (socket_path) {
         SPDLOG_INFO("Niri detected. Skipping the portal garbage.");
         if (ei_setup_backend_socket(ei_ctx, socket_path) < 0) {
+            sd_bus_flush_close_unref(atspi_bus_query);
             sd_bus_flush_close_unref(atspi_bus);
             sd_bus_flush_close_unref(session_bus);
             ei_unref(ei_ctx);
@@ -473,6 +478,7 @@ State::State() {
         int fd = xdg_desktop_handshake(session_bus);
 
         if (fd < 0) {
+            sd_bus_flush_close_unref(atspi_bus_query);
             sd_bus_flush_close_unref(atspi_bus);
             sd_bus_flush_close_unref(session_bus);
             ei_unref(ei_ctx);
@@ -481,6 +487,7 @@ State::State() {
 
         if (ei_setup_backend_fd(ei_ctx, fd) < 0) {
             close(fd);
+            sd_bus_flush_close_unref(atspi_bus_query);
             sd_bus_flush_close_unref(atspi_bus);
             sd_bus_flush_close_unref(session_bus);
             ei_unref(ei_ctx);
@@ -497,12 +504,14 @@ State::State(State&& other) noexcept
     : ei_ctx(other.ei_ctx),
       pointer_device(other.pointer_device),
       session_bus(other.session_bus),
-      atspi_bus(other.atspi_bus) {
+      atspi_bus(other.atspi_bus),
+      atspi_bus_query(other.atspi_bus_query) {
     // Robbing the dead body of its pointers
     other.ei_ctx = nullptr;
     other.pointer_device = nullptr;
     other.session_bus = nullptr;
     other.atspi_bus = nullptr;
+    other.atspi_bus_query = nullptr;
 }
 
 // Move assignment operator
@@ -525,18 +534,24 @@ State& State::operator=(State&& other) noexcept {
             sd_bus_unref(atspi_bus);
             atspi_bus = nullptr;
         }
+        if (atspi_bus_query) {
+            sd_bus_unref(atspi_bus_query);
+            atspi_bus_query = nullptr;
+        }
 
         // Secure the bag
         ei_ctx = other.ei_ctx;
         pointer_device = other.pointer_device;
         session_bus = other.session_bus;
         atspi_bus = other.atspi_bus;
+        atspi_bus_query = other.atspi_bus_query;
 
         // Ghost the original object
         other.ei_ctx = nullptr;
         other.pointer_device = nullptr;
         other.session_bus = nullptr;
         other.atspi_bus = nullptr;
+        other.atspi_bus_query = nullptr;
     }
     return *this;
 }
@@ -547,6 +562,7 @@ State::~State() {
     if (ei_ctx) ei_unref(ei_ctx);
     if (session_bus) sd_bus_unref(session_bus);
     if (atspi_bus) sd_bus_unref(atspi_bus);
+    if (atspi_bus_query) sd_bus_unref(atspi_bus_query);
 }
 
 // The Array Generator
@@ -640,7 +656,7 @@ auto State::get_bounding_box(const AtSpiPath& target)
     // "u" (uint32) -> 0 means ATSPI_COORD_TYPE_SCREEN (absolute screen
     // coordinates)
     int res = sd_bus_call_method(
-        atspi_bus, target.bus_name.c_str(), target.object_path.c_str(),
+        atspi_bus_query, target.bus_name.c_str(), target.object_path.c_str(),
         "org.a11y.atspi.Component", "GetExtents", &error, &reply, "u", 0);
 
     if (res < 0) {

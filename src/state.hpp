@@ -61,6 +61,7 @@ public:
     uint32_t ei_sequence_number = 1;
     sd_bus* session_bus = nullptr;
     sd_bus* atspi_bus = nullptr;
+    sd_bus* atspi_bus_query = nullptr;	
 
 private:
     std::vector<AtSpiPath> focus_cache;
