@@ -1,5 +1,4 @@
-#ifndef __SERVER_HPP__
-#define __SERVER_HPP__
+#pragma once
 
 #include "commands.hpp"
 #include "oatpp/core/Types.hpp"
@@ -8,16 +7,36 @@
 #include "oatpp/web/server/api/ApiController.hpp"
 #include "queue.hpp"
 #include <spdlog/spdlog.h>
+#include <future>
+#include <optional>
 
 namespace Unchain {
 
-// --- DTO Definition ---
+// --- DTO Definitions ---
 #include OATPP_CODEGEN_BEGIN(DTO)
+
 class SimulateClickFocusDTO : public oatpp::DTO {
     DTO_INIT(SimulateClickFocusDTO, DTO)
     DTO_FIELD(String, button);
     DTO_FIELD(Boolean, is_press);
 };
+
+// DTO for the optional input
+class AtSpiPathDTO : public oatpp::DTO {
+    DTO_INIT(AtSpiPathDTO, DTO)
+    DTO_FIELD(String, bus_name);
+    DTO_FIELD(String, object_path);
+};
+
+// DTO for the output
+class BoundingBoxDTO : public oatpp::DTO {
+    DTO_INIT(BoundingBoxDTO, DTO)
+    DTO_FIELD(Int32, x);
+    DTO_FIELD(Int32, y);
+    DTO_FIELD(Int32, width);
+    DTO_FIELD(Int32, height);
+};
+
 #include OATPP_CODEGEN_END(DTO)
 
 // --- Controller Definition ---
@@ -28,29 +47,51 @@ private:
     Concurrent::Queue<Command>& command_queue_;
 
 public:
-    Server(const std::shared_ptr<ObjectMapper>& objectMapper,
+    Server(const std::shared_ptr<ObjectMapper>& objectMapper, 
            Concurrent::Queue<Command>& queue)
         : oatpp::web::server::api::ApiController(objectMapper),
           command_queue_(queue) {}
 
-    ENDPOINT("POST", "/v1/simulate_click_focus", simulate_click_focus,
+    ENDPOINT("POST", "/v1/simulate_click_focus", simulate_click_focus, 
              BODY_DTO(Object<SimulateClickFocusDTO>, body)) {
-        SPDLOG_DEBUG("HTTP API: Received request to simulate click focus.");
-
-        // If they provide a button, grab it. If not, left click it is. No cap.
+        
         std::string btn_val = body->button ? body->button->c_str() : "left";
+        command_queue_.push(SimulateClickFocus{.button = btn_val, .is_press = body->is_press.getValue(true)});
+        
+        return createResponse(Status::CODE_200, "Queued.");
+    }
 
-        SimulateClickFocus click_cmd{.button = btn_val,
-                                     .is_press = body->is_press.getValue(true)};
+    ENDPOINT("POST", "/v1/bounding_box", get_bounding_box_endpoint,
+             BODY_DTO(Object<AtSpiPathDTO>, body)) {
 
-        command_queue_.push(click_cmd);
+        // 1. Setup the promise/future pipe
+        std::promise<std::optional<BoundingBox>> promise;
+        auto future = promise.get_future();
 
-        return createResponse(
-            Status::CODE_200,
-            "Queued. Not that it matters in the grand scheme of the universe.");
+        // 2. Wrap it in a command and push to the queue
+        // Note: We are moving the promise into the command
+        command_queue_.push(GetBoundingBox{std::move(promise)});
+
+        // 3. BLOCK the HTTP thread until the main thread fulfills the promise
+        auto bbox = future.get();
+
+        // 4. If failure, return empty dict / null response
+        if (!bbox) {
+            return createResponse(Status::CODE_204, "No results.");
+        }
+
+        // 5. Serialize and return
+        auto dto = BoundingBoxDTO::createShared();
+        dto->x = bbox->x;
+        dto->y = bbox->y;
+        dto->width = bbox->width;
+        dto->height = bbox->height;
+
+        return createDtoResponse(Status::CODE_200, dto);
     }
 };
 
 #include OATPP_CODEGEN_END(ApiController)
-} // end namespace
-#endif
+
+} // namespace Unchain
+
