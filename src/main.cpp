@@ -132,8 +132,10 @@ auto command_dispatch(Unchain::State& state, Unchain::Command& cmd) -> void {
     std::visit(
         Unchain::overloaded{
             [&state](const Unchain::SimulateClickFocus& s) {
-                SPDLOG_DEBUG("Command received: SimulateClickFocus. Button: {} x_offset: {} y_offset: {}",
-                             s.button, s.x_offset, s.y_offset);
+                SPDLOG_DEBUG(
+                    "Command received: SimulateClickFocus. Button: {} "
+                    "x_offset: {} y_offset: {}",
+                    s.button, s.x_offset, s.y_offset);
 
                 auto focus = state.get_current_focus();
                 if (!focus) {
@@ -189,6 +191,26 @@ auto command_dispatch(Unchain::State& state, Unchain::Command& cmd) -> void {
 
                 // 3. Fulfill the future so the web thread wakes up
                 g.promise.set_value(bbox);
+            },
+            [&state](const Unchain::SelectConfigCommand& s) {
+                SPDLOG_DEBUG(
+                    "Command received: SelectConfigCommand. Swapping to "
+                    "profile: {}",
+                    s.profile_key);
+                // Assuming your State object has a config_manager member
+                state.config_manager.select_config(s.profile_key);
+            },
+            [&state](const Unchain::UpdateConfigCommand& u) {
+                SPDLOG_DEBUG(
+                    "Command received: UpdateConfigCommand. Ingesting payload "
+                    "for profile: {}",
+                    u.profile_key);
+                state.config_manager.add_config(u.profile_key, u.config_data);
+
+                // If you are updating the currently active profile, you might
+                // want to force a re-select so the active_config_ pointer
+                // refreshes its state.
+                state.config_manager.select_config(u.profile_key);
             }},
         cmd);
 }

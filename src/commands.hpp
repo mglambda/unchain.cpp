@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <variant>
+#include "config.hpp"
 
 namespace Unchain {
 struct BoundingBox {
@@ -25,7 +26,6 @@ struct SimulateClickFocus {
     int32_t x_offset = 0;
     int32_t y_offset = 0;
 };
-	
 
 struct GetBoundingBox {
     // No more shared_ptr. Just the promise itself.
@@ -44,9 +44,22 @@ struct QueryFocus {
     std::string callback_url;
 };
 
+// Command to hot-swap the active configuration profile
+struct SelectConfigCommand {
+    config_key_t profile_key;
+};
+
+// Command to update the settings of a specific profile (and eventually save to
+// disk)
+struct UpdateConfigCommand {
+    config_key_t profile_key;
+    oatpp::Object<Config> config_data;
+};
+
 // The Sum Type
-using Command = std::variant<SimulateClickFocus, SimulateClickXY, QueryFocus,
-                             GetBoundingBox>;
+using Command =
+    std::variant<SimulateClickFocus, SimulateClickXY, QueryFocus,
+                 GetBoundingBox, UpdateConfigCommand, SelectConfigCommand>;
 
 // Pattern matching boilerplate
 template <class... Ts>

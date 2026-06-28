@@ -1,5 +1,6 @@
 #pragma once
 #include "commands.hpp"
+#include "config.hpp"
 #include <array>
 #include <libei.h>
 #include <optional>
@@ -61,6 +62,8 @@ struct State {
     sd_bus* session_bus = nullptr;
     sd_bus* atspi_bus = nullptr;
     sd_bus* atspi_bus_query = nullptr;
+
+    ConfigManager config_manager;
 
 private:
     std::vector<AtSpiPath> focus_cache;
