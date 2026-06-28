@@ -107,26 +107,9 @@ struct ConfigManager {
     auto has_config(const config_key_t& key) const -> bool {
         return configs_.find(key) != configs_.end();
     }
-
     auto load_configs_from_disk() -> void {
-        // 1. Resolve the XDG / Home directory path like it's 1995
-        const char* xdg_config = std::getenv("XDG_CONFIG_HOME");
-        std::filesystem::path base_dir;
-
-        if (xdg_config && *xdg_config != '\0') {
-            base_dir = std::filesystem::path(xdg_config);
-        } else {
-            const char* home = std::getenv("HOME");
-            if (!home) {
-                SPDLOG_ERROR(
-                    "ConfigManager: $HOME is completely missing. Where even "
-                    "are we? Aborting disk load.");
-                return;
-            }
-            base_dir = std::filesystem::path(home) / ".config";
-        }
-
-        std::filesystem::path target_dir = base_dir / "unchain" / "configs";
+        // 1. Resolve directory using our shiny new helper
+        auto target_dir = get_config_dir();
 
         // 2. Create the directory tree if it got wiped or doesn't exist yet
         try {
@@ -153,18 +136,17 @@ struct ConfigManager {
              std::filesystem::directory_iterator(target_dir)) {
             if (entry.is_regular_file() &&
                 entry.path().extension() == ".yaml") {
-                config_key_t key =
-                    entry.path()
-                        .stem()
-                        .string();  // Extracts the filename without .yaml
+                // Extracts the filename without .yaml
+                config_key_t key = entry.path().stem().string();
 
                 try {
                     // 4. Parse the file via yaml-cpp
                     YAML::Node node = YAML::LoadFile(entry.path().string());
                     auto config = Config::createShared();
 
-                    // Map fields manually because C++ reflection is
-                    // non-existent
+                    // Map fields manually.
+                    // If the node doesn't exist, it harmlessly skips,
+                    // preserving the DTO default.
                     if (node["debug"]) config->debug = node["debug"].as<bool>();
                     if (node["tts"]) config->tts = node["tts"].as<bool>();
                     if (node["http_host"])
@@ -216,6 +198,9 @@ struct ConfigManager {
         YAML::Emitter out;
 
         // Emitting YAML manually because C++ reflection is still a myth
+        // note: the default values provided here are completely ignored, we
+        // just need to provide something for getValue or the compiler throws a
+        // fit. You could literally provied empty string if you want
         out << YAML::BeginMap;
         out << YAML::Key << "debug" << YAML::Value
             << config->debug.getValue(false);
