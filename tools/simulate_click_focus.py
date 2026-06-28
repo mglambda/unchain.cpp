@@ -9,7 +9,9 @@ url = "http://127.0.0.1:8123/v1/simulate_click_focus"
 # The most basic-bitch payload imaginable
 payload = {
     "button": "Left",
-    "is_press": True
+    # added for gnome because panel bar is 32 pixels high
+    # TODO: remove this
+    "y_offset": 32
 }
 
 # Encoding it because Python 3 still acts like bytes and strings are mortal enemies

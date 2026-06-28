@@ -6,6 +6,7 @@
 #include "oatpp/web/protocol/http/outgoing/ResponseFactory.hpp"
 #include "oatpp/web/server/api/ApiController.hpp"
 #include "queue.hpp"
+#include "config.hpp"
 #include <future>
 #include <optional>
 #include <spdlog/spdlog.h>

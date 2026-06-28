@@ -132,8 +132,8 @@ auto command_dispatch(Unchain::State& state, Unchain::Command& cmd) -> void {
     std::visit(
         Unchain::overloaded{
             [&state](const Unchain::SimulateClickFocus& s) {
-                SPDLOG_DEBUG("Command received: SimulateClickFocus. Button: {}",
-                             s.button);
+                SPDLOG_DEBUG("Command received: SimulateClickFocus. Button: {} x_offset: {} y_offset: {}",
+                             s.button, s.x_offset, s.y_offset);
 
                 auto focus = state.get_current_focus();
                 if (!focus) {
