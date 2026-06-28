@@ -22,8 +22,10 @@ struct BoundingBox {
 
 struct SimulateClickFocus {
     std::string button;
-    bool is_press;
+    int32_t x_offset = 0;
+    int32_t y_offset = 0;
 };
+	
 
 struct GetBoundingBox {
     // No more shared_ptr. Just the promise itself.

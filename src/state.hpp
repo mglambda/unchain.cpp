@@ -61,15 +61,16 @@ public:
     uint32_t ei_sequence_number = 1;
     sd_bus* session_bus = nullptr;
     sd_bus* atspi_bus = nullptr;
-    sd_bus* atspi_bus_query = nullptr;	
+    sd_bus* atspi_bus_query = nullptr;
 
 private:
     std::vector<AtSpiPath> focus_cache;
     size_t focus_head = 0;  // Tracks the newest element
 };
 
-
-	// global functions
-	auto inject_pointer_event(Unchain::State& state, int32_t x, int32_t y, const std::string& button, bool is_press) -> void; 
-	
+// global functions
+auto inject_pointer_event(Unchain::State& state, int32_t x, int32_t y,
+                          const std::string& button, bool is_press) -> void;
+auto inject_pointer_click(Unchain::State& state, int32_t x, int32_t y,
+                          const std::string& button) -> void;
 }  // namespace Unchain

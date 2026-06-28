@@ -58,6 +58,48 @@ auto inject_pointer_event(Unchain::State& state, int32_t x, int32_t y,
     SPDLOG_DEBUG("Event shoved into libei. Slay.");
 }
 
+auto inject_pointer_click(Unchain::State& state, int32_t x, int32_t y, const std::string& button) -> void {
+    if (!state.pointer_device) {
+        SPDLOG_ERROR("No virtual pointer device. Wayland compositor says no. We're cooked.");
+        return;
+    }
+
+    // Decode the button
+    uint32_t button_code = BTN_LEFT;
+    if (button == "right") button_code = BTN_RIGHT;
+    else if (button == "middle") button_code = BTN_MIDDLE;
+
+    SPDLOG_DEBUG("Injecting full monolithic click -> X:{} Y:{} Btn:{}", x, y, button);
+
+    // 1. Take the wheel
+    ei_device_start_emulating(state.pointer_device, static_cast<uint32_t>(state.ei_sequence_number++));
+
+    // 2. Warp to the target
+    ei_device_pointer_motion_absolute(state.pointer_device, static_cast<double>(x), static_cast<double>(y));
+
+    // 3. Generate initial timestamp
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t time_usec = (static_cast<uint64_t>(ts.tv_sec) * 1000000ULL) + (static_cast<uint64_t>(ts.tv_nsec) / 1000ULL);
+
+    // 4. THE DOWN PRESS
+    ei_device_button_button(state.pointer_device, button_code, true);
+    ei_device_frame(state.pointer_device, time_usec);
+
+    // 5. Wayland is needy. Give the compositor 20ms to register the down-press.
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    time_usec += 20000; 
+
+    // 6. THE UP RELEASE
+    ei_device_button_button(state.pointer_device, button_code, false);
+    ei_device_frame(state.pointer_device, time_usec);
+
+    // 7. Give the wheel back. 
+    ei_device_stop_emulating(state.pointer_device);
+    
+    SPDLOG_DEBUG("Monolithic click cycle digested. Target neutralized.");
+}
+	
 // The container for our inevitable disappointment when the data is wrong
 struct FocusEventData {
     std::string sender_bus;
@@ -135,7 +177,7 @@ auto atspi_handle_mouse_click(const MouseClickPayload& payload, State* state)
 
 auto atspi_dispatch(sd_bus_message* m, void* userdata,
                     [[maybe_unused]] sd_bus_error* ret_error) -> int {
-    auto* state = static_cast<State*>(userdata);
+    auto* state = static_cast<Unchain::State*>(userdata);
 
     const char* member = sd_bus_message_get_member(m);
     const char* interface = sd_bus_message_get_interface(m);
@@ -165,17 +207,6 @@ auto atspi_dispatch(sd_bus_message* m, void* userdata,
             break;
     }
 
-    /* text version
-        auto vomit = spdlog::get("vomit_logger");
-        if (vomit) {
-            vomit->debug("[{}] {} -> {} | Int: {}, Mem: {}, Path: {}, Sig: {}",
-                         type_str, sender ? sender : "null",
-                         destination ? destination : "Broadcast",
-                         interface ? interface : "null", member ? member :
-       "null", path ? path : "null", signature ? signature : "empty");
-        }
-    */
-
     auto vomit = spdlog::get(
         "vomit");  // Make sure this matches the name in setup_logging
     if (vomit) {
@@ -201,6 +232,9 @@ auto atspi_dispatch(sd_bus_message* m, void* userdata,
         int32_t y = 0;
         const char* button_ptr = nullptr;
         if (sd_bus_message_read(m, "iis", &x, &y, &button_ptr) >= 0) {
+            // Note: you might need to adapt this if you completely removed
+            // MouseClickPayload and atspi_handle_mouse_click, but leaving it as
+            // you had it.
             MouseClickPayload payload{
                 x, y, button_ptr ? std::string(button_ptr) : ""};
             atspi_handle_mouse_click(payload, state);
@@ -208,18 +242,41 @@ auto atspi_dispatch(sd_bus_message* m, void* userdata,
             SPDLOG_ERROR("[AT] Failed to unpack GenerateMouseEvent. Shocker.");
         }
     }
-    // THE NEW TRAP: Catching Focus events and shoving them into the ring buffer
+    // THE ORIGINAL TRAP: Catching explicit Focus events
     else if (interface_str == "org.a11y.atspi.Event.Focus" &&
              member_str == "Focus") {
         if (sender && path) {
             Unchain::AtSpiPath new_focus{std::string(sender),
                                          std::string(path)};
-            SPDLOG_DEBUG("🎯 FOCUS SECURED -> App: {}, Object: {}",
+            SPDLOG_DEBUG("🎯 FOCUS SECURED (Explicit) -> App: {}, Object: {}",
                          new_focus.bus_name, new_focus.object_path);
 
-            // Clean encapsulation. Zero memory shifting. Beautiful.
-            // Enjoy it before the compositor inevitably crashes.
             state->update_focus(std::move(new_focus));
+        }
+    }
+    // THE GTK TRAP: Catching StateChanged events and hunting for "focused" = 1
+    else if (interface_str == "org.a11y.atspi.Event.Object" &&
+             member_str == "StateChanged") {
+        const char* state_type = nullptr;
+        int32_t detail1 = 0;
+        int32_t detail2 = 0;
+
+        // We only care about the first three items: 's' (string) and 'ii' (two
+        // ints).
+        if (sd_bus_message_read(m, "sii", &state_type, &detail1, &detail2) >=
+            0) {
+            // detail1 == 1 means it GAINED focus.
+            if (state_type && std::string(state_type) == "focused" &&
+                detail1 == 1) {
+                if (sender && path) {
+                    Unchain::AtSpiPath new_focus{std::string(sender),
+                                                 std::string(path)};
+                    SPDLOG_DEBUG(
+                        "🎯 FOCUS SECURED (GTK State) -> App: {}, Object: {}",
+                        new_focus.bus_name, new_focus.object_path);
+                    state->update_focus(std::move(new_focus));
+                }
+            }
         }
     }
 

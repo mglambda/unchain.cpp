@@ -6,9 +6,9 @@
 #include "oatpp/web/protocol/http/outgoing/ResponseFactory.hpp"
 #include "oatpp/web/server/api/ApiController.hpp"
 #include "queue.hpp"
-#include <spdlog/spdlog.h>
 #include <future>
 #include <optional>
+#include <spdlog/spdlog.h>
 
 namespace Unchain {
 
@@ -18,7 +18,8 @@ namespace Unchain {
 class SimulateClickFocusDTO : public oatpp::DTO {
     DTO_INIT(SimulateClickFocusDTO, DTO)
     DTO_FIELD(String, button);
-    DTO_FIELD(Boolean, is_press);
+    DTO_FIELD(Int32, x_offset);
+    DTO_FIELD(Int32, y_offset);
 };
 
 // DTO for the optional input
@@ -47,23 +48,25 @@ private:
     Concurrent::Queue<Command>& command_queue_;
 
 public:
-    Server(const std::shared_ptr<ObjectMapper>& objectMapper, 
+    Server(const std::shared_ptr<ObjectMapper>& objectMapper,
            Concurrent::Queue<Command>& queue)
         : oatpp::web::server::api::ApiController(objectMapper),
           command_queue_(queue) {}
 
-    ENDPOINT("POST", "/v1/simulate_click_focus", simulate_click_focus, 
+    ENDPOINT("POST", "/v1/simulate_click_focus", simulate_click_focus,
              BODY_DTO(Object<SimulateClickFocusDTO>, body)) {
-        
         std::string btn_val = body->button ? body->button->c_str() : "left";
-        command_queue_.push(SimulateClickFocus{.button = btn_val, .is_press = body->is_press.getValue(true)});
-        
+        int32_t x_off = body->x_offset.getValue(0);
+        int32_t y_off = body->y_offset.getValue(0);
+
+        command_queue_.push(SimulateClickFocus{
+            .button = btn_val, .x_offset = x_off, .y_offset = y_off});
+
         return createResponse(Status::CODE_200, "Queued.");
     }
 
     ENDPOINT("POST", "/v1/bounding_box", get_bounding_box_endpoint,
              BODY_DTO(Object<AtSpiPathDTO>, body)) {
-
         // 1. Setup the promise/future pipe
         std::promise<std::optional<BoundingBox>> promise;
         auto future = promise.get_future();
@@ -93,5 +96,4 @@ public:
 
 #include OATPP_CODEGEN_END(ApiController)
 
-} // namespace Unchain
-
+}  // namespace Unchain
