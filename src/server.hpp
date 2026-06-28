@@ -1,12 +1,12 @@
 #pragma once
 
 #include "commands.hpp"
+#include "config.hpp"
 #include "oatpp/core/Types.hpp"
 #include "oatpp/core/macro/codegen.hpp"
 #include "oatpp/web/protocol/http/outgoing/ResponseFactory.hpp"
 #include "oatpp/web/server/api/ApiController.hpp"
 #include "queue.hpp"
-#include "config.hpp"
 #include <future>
 #include <optional>
 #include <spdlog/spdlog.h>
@@ -44,11 +44,7 @@ class BoundingBoxDTO : public oatpp::DTO {
 // --- Controller Definition ---
 #include OATPP_CODEGEN_BEGIN(ApiController)
 
-class Server : public oatpp::web::server::api::ApiController {
-private:
-    Concurrent::Queue<Command>& command_queue_;
-
-public:
+struct Server : public oatpp::web::server::api::ApiController {
     Server(const std::shared_ptr<ObjectMapper>& objectMapper,
            Concurrent::Queue<Command>& queue)
         : oatpp::web::server::api::ApiController(objectMapper),
@@ -93,6 +89,9 @@ public:
 
         return createDtoResponse(Status::CODE_200, dto);
     }
+
+private:
+    Concurrent::Queue<Command>& command_queue_;
 };
 
 #include OATPP_CODEGEN_END(ApiController)

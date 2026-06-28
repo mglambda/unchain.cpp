@@ -1,7 +1,13 @@
 #pragma once
-
-#include "oatpp/core/macro/codegen.hpp"
+#include <filesystem>
+#include <fstream>
+#include <cstdlib>
+#include <yaml-cpp/yaml.h>
 #include "oatpp/core/Types.hpp"
+#include "oatpp/core/macro/codegen.hpp"
+#include <spdlog/spdlog.h>
+#include <string>
+#include <unordered_map>
 
 #include OATPP_CODEGEN_BEGIN(DTO)
 
@@ -10,19 +16,179 @@ namespace Unchain {
 class Config : public oatpp::DTO {
     DTO_INIT(Config, DTO)
 
-    // Why you need debug mode when the entire project is a question mark is beyond me
     DTO_FIELD(Boolean, debug) = false;
-
-    // For screaming into the digital void
     DTO_FIELD(Boolean, tts) = true;
-
-    // Localhost, because letting this touch the actual internet would be a hazard
     DTO_FIELD(String, http_host) = "127.0.0.1";
-
-    // The port where Oatpp pretends to handle traffic
     DTO_FIELD(Int32, http_port) = 8123;
 };
 
-} // namespace Unchain
+}  // namespace Unchain
 
 #include OATPP_CODEGEN_END(DTO)
+
+namespace Unchain {
+
+using config_key_t = std::string;
+
+struct ConfigManager {
+    ConfigManager() {
+        SPDLOG_DEBUG(
+            "ConfigManager: Initializing system. Spinning up the baseline "
+            "default void.");
+        auto default_config = Config::createShared();
+        configs_["default"] = default_config;
+        active_config_ = default_config;
+        active_key_ = "default";
+
+        // defaults mean we have sane state, but now we at least try to load
+        // from disk
+        this->load_configs_from_disk();
+    }
+
+    // Returns the currently active configuration structure
+    auto get_config() const -> oatpp::Object<Config> { return active_config_; }
+
+    // Ingests an app-specific configuration because default settings are mid
+    auto add_config(const config_key_t& key, oatpp::Object<Config> config)
+        -> void {
+        if (!config) {
+            SPDLOG_WARN(
+                "ConfigManager: Bruh, you tried to insert a nullptr for key "
+                "'{}'. Denied.",
+                key);
+            return;
+        }
+        SPDLOG_DEBUG("ConfigManager: Mapping config profile for key: '{}'",
+                     key);
+        configs_[key] = config;
+    }
+
+    // The logic core that orchestrates hot-swapping configurations on the fly
+    auto select_config(const config_key_t& key) -> void {
+        if (key == active_key_) {
+            // Already active. Prevents flooding your terminal with useless
+            // noise.
+            return;
+        }
+
+        auto it = configs_.find(key);
+        if (it != configs_.end()) {
+            active_config_ = it->second;
+            active_key_ = key;
+            spdlog::info(
+                "Config swapped successfully to application profile: '{}'",
+                key);
+        } else {
+            SPDLOG_DEBUG(
+                "ConfigManager: Requested profile '{}' is missing. Ghosting to "
+                "default.",
+                key);
+            if (active_key_ != "default") {
+                active_config_ = configs_["default"];
+                active_key_ = "default";
+                spdlog::info("Config swapped back to default system profile.");
+            }
+        }
+    }
+
+    // Check if a configuration exists before blindly deploying it
+    auto has_config(const config_key_t& key) const -> bool {
+        return configs_.find(key) != configs_.end();
+    }
+
+    auto load_configs_from_disk() -> void {
+        // 1. Resolve the XDG / Home directory path like it's 1995
+        const char* xdg_config = std::getenv("XDG_CONFIG_HOME");
+        std::filesystem::path base_dir;
+
+        if (xdg_config && *xdg_config != '\0') {
+            base_dir = std::filesystem::path(xdg_config);
+        } else {
+            const char* home = std::getenv("HOME");
+            if (!home) {
+                SPDLOG_ERROR(
+                    "ConfigManager: $HOME is completely missing. Where even "
+                    "are we? Aborting disk load.");
+                return;
+            }
+            base_dir = std::filesystem::path(home) / ".config";
+        }
+
+        std::filesystem::path target_dir = base_dir / "unchain" / "configs";
+
+        // 2. Create the directory tree if it got wiped or doesn't exist yet
+        try {
+            if (!std::filesystem::exists(target_dir)) {
+                SPDLOG_INFO(
+                    "ConfigManager: Target directory '{}' missing. Creating "
+                    "it.",
+                    target_dir.string());
+                std::filesystem::create_directories(target_dir);
+            }
+        } catch (const std::filesystem::filesystem_error& e) {
+            SPDLOG_ERROR(
+                "ConfigManager: Failed to create directories: {}. This is an "
+                "L.",
+                e.what());
+            return;
+        }
+
+        // 3. Scan the directory for your custom yaml files
+        SPDLOG_DEBUG("ConfigManager: Scanning '{}' for application profiles...",
+                     target_dir.string());
+
+        for (const auto& entry :
+             std::filesystem::directory_iterator(target_dir)) {
+            if (entry.is_regular_file() &&
+                entry.path().extension() == ".yaml") {
+                config_key_t key =
+                    entry.path()
+                        .stem()
+                        .string();  // Extracts the filename without .yaml
+
+                try {
+                    // 4. Parse the file via yaml-cpp
+                    YAML::Node node = YAML::LoadFile(entry.path().string());
+                    auto config = Config::createShared();
+
+                    // Map fields manually because C++ reflection is
+                    // non-existent
+                    if (node["debug"]) config->debug = node["debug"].as<bool>();
+                    if (node["tts"]) config->tts = node["tts"].as<bool>();
+                    if (node["http_host"])
+                        config->http_host =
+                            node["http_host"].as<std::string>().c_str();
+                    if (node["http_port"])
+                        config->http_port = node["http_port"].as<int>();
+
+                    // Overwrite or insert into our internal map
+                    add_config(key, config);
+                    SPDLOG_DEBUG(
+                        "ConfigManager: Successfully ingested disk profile: "
+                        "'{}'",
+                        key);
+
+                } catch (const std::exception& e) {
+                    // Someone definitely messed up a tab or a colon
+                    SPDLOG_ERROR(
+                        "ConfigManager: Cringed while parsing '{}'. Corrupted "
+                        "syntax? Error: {}",
+                        entry.path().filename().string(), e.what());
+                }
+            }
+        }
+
+        // 5. Ensure the pointer updates to the newly loaded default profile if
+        // it was found on disk
+        select_config(active_key_);
+    }
+
+private:
+    // Kept at the bottom because organization somehow matters in this
+    // simulation
+    std::unordered_map<config_key_t, oatpp::Object<Config>> configs_;
+    oatpp::Object<Config> active_config_;
+    config_key_t active_key_;
+};
+
+}  // namespace Unchain

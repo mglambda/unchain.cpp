@@ -16,8 +16,7 @@ struct AtSpiPath {
     std::string object_path;
 };
 
-class State {
-public:
+struct State {
     enum class PollIndex : size_t { Libei = 0, SessionBus = 1, AtSpiBus = 2 };
 
     State();

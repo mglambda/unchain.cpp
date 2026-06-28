@@ -46,12 +46,23 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${oatpp_SOURCE_DIR}/src
 )
 
+# Fetching yaml-cpp because looking at JSON files apparently ruins your vibe
+FetchContent_Declare(
+    yaml-cpp
+    GIT_REPOSITORY https://github.com/jbeder/yaml-cpp.git
+    GIT_TAG        0.8.0 # Or whatever recent tag hasn't been broken yet
+)
+
+# This actually downloads and populates the dependency at configure time
+FetchContent_MakeAvailable(yaml-cpp)
+
 # Link against the raw 'oatpp' target
 target_link_libraries(${PROJECT_NAME} PRIVATE
     PkgConfig::EI
     PkgConfig::SYSTEMD
     spdlog::spdlog
     oatpp
+    yaml-cpp::yaml-cpp
 )
 
 # Hardening fix AND Debug Logging
