@@ -75,6 +75,43 @@ struct ConfigManager {
         configs_[key] = config;
     }
 
+    // The Photoshop-layer update method you're begging for
+    auto patch_config(const config_key_t& key, oatpp::Object<Config> patch)
+        -> void {
+        auto it = configs_.find(key);
+
+        if (it == configs_.end()) {
+            SPDLOG_DEBUG(
+                "ConfigManager: Profile '{}' missing. Cloning default as base "
+                "layer.",
+                key);
+            auto new_config = Config::createShared();
+            // Deep copy the default config's values manually so we don't share
+            // memory references
+            new_config->debug = configs_["default"]->debug;
+            new_config->tts = configs_["default"]->tts;
+            new_config->http_host = configs_["default"]->http_host;
+            new_config->http_port = configs_["default"]->http_port;
+
+            configs_[key] = new_config;
+            it = configs_.find(key);
+        }
+
+        auto& target = it->second;
+
+        // Oatpp fields are smart wrappers. If they exist in the patch payload,
+        // we overwrite.
+        if (patch->debug) target->debug = patch->debug;
+        if (patch->tts) target->tts = patch->tts;
+        if (patch->http_host) target->http_host = patch->http_host;
+        if (patch->http_port) target->http_port = patch->http_port;
+
+        SPDLOG_DEBUG(
+            "ConfigManager: Layered patch successfully applied to profile: "
+            "'{}'",
+            key);
+    }
+
     // The logic core that orchestrates hot-swapping configurations on the fly
     auto select_config(const config_key_t& key) -> void {
         if (key == active_key_) {

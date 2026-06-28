@@ -205,7 +205,7 @@ auto command_dispatch(Unchain::State& state, Unchain::Command& cmd) -> void {
                     "Command received: UpdateConfigCommand. Ingesting payload "
                     "for profile: {}",
                     u.profile_key);
-                state.config_manager.add_config(u.profile_key, u.config_data);
+                state.config_manager.patch_config(u.profile_key, u.config_data);
 
                 // If you are updating the currently active profile, you might
                 // want to force a re-select so the active_config_ pointer
