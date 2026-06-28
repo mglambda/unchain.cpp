@@ -211,6 +211,21 @@ auto command_dispatch(Unchain::State& state, Unchain::Command& cmd) -> void {
                 // want to force a re-select so the active_config_ pointer
                 // refreshes its state.
                 state.config_manager.select_config(u.profile_key);
+            },
+            [&state](const Unchain::SaveConfigCommand& s) {
+                if (s.config_key.has_value()) {
+                    SPDLOG_DEBUG(
+                        "Command received: SaveConfigCommand. Sniping profile: "
+                        "{}",
+                        s.config_key.value());
+                    state.config_manager.save_config_to_disk(
+                        s.config_key.value());
+                } else {
+                    SPDLOG_DEBUG(
+                        "Command received: SaveConfigCommand. Carpet bombing "
+                        "all configs to disk.");
+                    state.config_manager.save_all_configs_to_disk();
+                }
             }},
         cmd);
 }

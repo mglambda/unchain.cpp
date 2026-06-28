@@ -56,10 +56,19 @@ struct UpdateConfigCommand {
     oatpp::Object<Config> config_data;
 };
 
+
+
+struct SaveConfigCommand {
+    // If it has a value, we snipe it. If nullopt, we carpet bomb the disk.
+    std::optional<config_key_t> config_key;
+};
+
+
+	
 // The Sum Type
 using Command =
     std::variant<SimulateClickFocus, SimulateClickXY, QueryFocus,
-                 GetBoundingBox, UpdateConfigCommand, SelectConfigCommand>;
+                 GetBoundingBox, UpdateConfigCommand, SelectConfigCommand, SaveConfigCommand>;
 
 // Pattern matching boilerplate
 template <class... Ts>

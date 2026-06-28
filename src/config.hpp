@@ -1,13 +1,13 @@
 #pragma once
-#include <filesystem>
-#include <fstream>
-#include <cstdlib>
-#include <yaml-cpp/yaml.h>
 #include "oatpp/core/Types.hpp"
 #include "oatpp/core/macro/codegen.hpp"
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <spdlog/spdlog.h>
 #include <string>
 #include <unordered_map>
+#include <yaml-cpp/yaml.h>
 
 #include OATPP_CODEGEN_BEGIN(DTO)
 
@@ -35,14 +35,26 @@ struct ConfigManager {
         SPDLOG_DEBUG(
             "ConfigManager: Initializing system. Spinning up the baseline "
             "default void.");
+
+        // 1. Seed the default state so we don't instantly segfault
         auto default_config = Config::createShared();
         configs_["default"] = default_config;
         active_config_ = default_config;
         active_key_ = "default";
 
-        // defaults mean we have sane state, but now we at least try to load
-        // from disk
-        this->load_configs_from_disk();
+        // 2. The Virgin Init Check
+        auto target_dir = get_config_dir();
+        if (!std::filesystem::exists(target_dir)) {
+            SPDLOG_INFO(
+                "ConfigManager: Virgin filesystem detected. We are claiming "
+                "this territory.");
+            // This will automatically create the directories and dump our
+            // default config to disk
+            save_all_configs_to_disk();
+        } else {
+            // 3. The disk is already tainted. Read what's on it.
+            load_configs_from_disk();
+        }
     }
 
     // Returns the currently active configuration structure
@@ -181,6 +193,81 @@ struct ConfigManager {
         // 5. Ensure the pointer updates to the newly loaded default profile if
         // it was found on disk
         select_config(active_key_);
+    }
+
+    // The targeted strike. Overwrites a single config file with extreme
+    // prejudice.
+    auto save_config_to_disk(const config_key_t& key) -> void {
+        auto it = configs_.find(key);
+        if (it == configs_.end()) {
+            SPDLOG_ERROR(
+                "ConfigManager: Tried to save profile '{}' but it literally "
+                "doesn't exist in memory. Delulu.",
+                key);
+            return;
+        }
+
+        auto target_dir = get_config_dir();
+        if (!std::filesystem::exists(target_dir)) {
+            std::filesystem::create_directories(target_dir);
+        }
+
+        auto config = it->second;
+        YAML::Emitter out;
+
+        // Emitting YAML manually because C++ reflection is still a myth
+        out << YAML::BeginMap;
+        out << YAML::Key << "debug" << YAML::Value
+            << config->debug.getValue(false);
+        out << YAML::Key << "tts" << YAML::Value << config->tts.getValue(true);
+        out << YAML::Key << "http_host" << YAML::Value
+            << config->http_host.getValue("127.0.0.1");
+        out << YAML::Key << "http_port" << YAML::Value
+            << config->http_port.getValue(8123);
+        out << YAML::EndMap;
+
+        std::filesystem::path file_path = target_dir / (key + ".yaml");
+
+        // std::ofstream defaults to truncating (brutal overwrite). It shows
+        // absolutely no mercy.
+        std::ofstream fout(file_path);
+        if (!fout.is_open()) {
+            SPDLOG_ERROR(
+                "ConfigManager: OS denied write permission for '{}'. Typical.",
+                file_path.string());
+            return;
+        }
+
+        fout << out.c_str();
+        fout.close();
+
+        SPDLOG_DEBUG(
+            "ConfigManager: Successfully obliterated and rewrote '{}'.",
+            file_path.filename().string());
+    }
+
+    // The carpet bomb. Saves everything currently in RAM.
+    auto save_all_configs_to_disk() -> void {
+        SPDLOG_INFO(
+            "ConfigManager: Dumping all active configurations to disk...");
+        for (const auto& [key, config] : configs_) {
+            save_config_to_disk(key);
+        }
+    }
+
+private:
+    auto get_config_dir() const -> std::filesystem::path {
+        const char* xdg_config = std::getenv("XDG_CONFIG_HOME");
+        if (xdg_config && *xdg_config != '\0') {
+            return std::filesystem::path(xdg_config) / "unchain" / "configs";
+        }
+
+        const char* home = std::getenv("HOME");
+        if (!home) {
+            throw std::runtime_error(
+                "No $HOME environment variable. We are literally in the void.");
+        }
+        return std::filesystem::path(home) / ".config" / "unchain" / "configs";
     }
 
 private:

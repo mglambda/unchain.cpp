@@ -90,14 +90,14 @@ struct Server : public oatpp::web::server::api::ApiController {
         return createDtoResponse(Status::CODE_200, dto);
     }
 
-
-// Endpoint to switch the active profile on the fly
+    // Endpoint to switch the active profile on the fly
     ENDPOINT("POST", "/v1/config/select/{profile_key}", select_config_profile,
              PATH(String, profile_key)) {
-        
-        SPDLOG_DEBUG("HTTP API: Request to select profile: '{}'", profile_key->c_str());
+        SPDLOG_DEBUG("HTTP API: Request to select profile: '{}'",
+                     profile_key->c_str());
 
-        // Cast Oatpp String wrapper down to our freedom-loving config_key_t (std::string)
+        // Cast Oatpp String wrapper down to our freedom-loving config_key_t
+        // (std::string)
         Unchain::config_key_t key = profile_key->c_str();
 
         // Push to your main thread command queue
@@ -110,24 +110,46 @@ struct Server : public oatpp::web::server::api::ApiController {
     ENDPOINT("POST", "/v1/config/update/{profile_key}", update_config_profile,
              PATH(String, profile_key),
              BODY_DTO(Object<Unchain::Config>, config_dto)) {
-        
-        SPDLOG_DEBUG("HTTP API: Request to update profile payload for: '{}'", profile_key->c_str());
+        SPDLOG_DEBUG("HTTP API: Request to update profile payload for: '{}'",
+                     profile_key->c_str());
 
         if (!config_dto) {
-            return createResponse(Status::CODE_400, "Payload is literally empty, bruh.");
+            return createResponse(Status::CODE_400,
+                                  "Payload is literally empty, bruh.");
         }
 
         Unchain::config_key_t key = profile_key->c_str();
 
         // Push the update command containing the data payload
         command_queue_.push(Unchain::UpdateConfigCommand{
-            .profile_key = key,
-            .config_data = config_dto
-        });
+            .profile_key = key, .config_data = config_dto});
 
         return createResponse(Status::CODE_200, "Profile update queued. Real.");
     }
-	
+
+    ENDPOINT("POST", "/v1/config/save", save_configs_to_disk,
+             QUERY(String, config)) {
+        SPDLOG_DEBUG(
+            "HTTP API: Save request received. Begging the OS for write "
+            "access.");
+
+        Unchain::SaveConfigCommand cmd;
+
+        // Oatpp String wrappers are cursed, so we check if it actually holds
+        // data
+        if (config && config->c_str() != nullptr &&
+            std::string(config->c_str()) != "") {
+            cmd.config_key = config->c_str();
+        } else {
+            cmd.config_key = std::nullopt;
+        }
+
+        command_queue_.push(cmd);
+
+        return createResponse(Status::CODE_200,
+                              "Save command shoved into the void. Slay.");
+    }
+
 private:
     Concurrent::Queue<Command>& command_queue_;
 };
