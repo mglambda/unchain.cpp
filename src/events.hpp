@@ -63,11 +63,25 @@ struct SaveConfigCommand {
     std::optional<config_key_t> config_key;
 };
 
+// --- TTS Fact Events ---
+struct TTSStartEvent {
+    size_t msg_id;
+};
+
+struct TTSFinishedEvent {
+    size_t msg_id;
+};
+
+struct TTSCancelEvent {
+    size_t msg_id;
+};
+
 // The Sum Type
 using Event =
     std::variant<SimulateClickFocusCommand, SimulateClickXYCommand,
                  QueryFocusRequest, GetBoundingBoxRequest, UpdateConfigCommand,
-                 SelectConfigCommand, SaveConfigCommand>;
+                 SelectConfigCommand, SaveConfigCommand, TTSStartEvent,
+                 TTSFinishedEvent, TTSCancelEvent>;
 
 // Pattern matching boilerplate
 template <class... Ts>

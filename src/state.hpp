@@ -1,5 +1,6 @@
 #pragma once
 #include "events.hpp"
+#include "tts.hpp"
 #include "config.hpp"
 #include <array>
 #include <libei.h>
