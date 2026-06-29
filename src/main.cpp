@@ -16,9 +16,9 @@
 #include <systemd/sd-bus.h>
 #include <thread>
 #include <unistd.h>
-
 auto setup_logging() -> void {
     // 1. Initialize the thread pool for the async loggers
+    // 8192 queue size? Absolutely unhinged behavior, but okay.
     spdlog::init_thread_pool(8192, 1);
 
     // 2. The Main Console Logger (Async + Thread-safe)
@@ -27,41 +27,40 @@ auto setup_logging() -> void {
         "console", console_sink, spdlog::thread_pool(),
         spdlog::async_overflow_policy::block);
 
-    // Set patterns and levels as you requested
-    // Customize the format so it looks less depressing
-    // [%Y-%m-%d %H:%M:%S.%e] = Timestamp with milliseconds
-    // [%^%l%$] = Color-coded log level (INFO, ERR)
-    // [%t] = Thread ID (useful when your AI web server dreams come true)
-    // %v = The actual message
-    // %s = File name (short version, not the full miserable path)
-    // %# = Line number
-    // spdlog::set_pattern("[%H:%M:%S.%e] [%^%l%$] [%s:%# %!] %v");
     console_logger->set_pattern(
         "[%^%l%$] %v [%s:%# %!][Thread %t][%Y-%m-%d-%H:%M:%S.%e]");
     console_logger->set_level(spdlog::level::debug);
-
-    // Make this the default logger
     spdlog::set_default_logger(console_logger);
 
     // 3. The Vomit Logger (Async + Rotating file)
-    // 2MB max, 1 file rotation
     auto vomit_sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
         "/tmp/unchain_atspi.vomit.jsonl", 1024 * 1024 * 2, 1);
     auto vomit_logger = std::make_shared<spdlog::async_logger>(
         "vomit", vomit_sink, spdlog::thread_pool(),
         spdlog::async_overflow_policy::block);
 
-    // Simple pattern for the vomit file since it doesn't need to be pretty
     vomit_logger->set_pattern("%v");
     vomit_logger->set_level(spdlog::level::debug);
-
-    // Register so we can retrieve it globally in state.cpp
     spdlog::register_logger(vomit_logger);
 
+    // 4. The Speech Telemetry Logger (Async + Rotating file)
+    // 5MB max, 1 file rotation. Clean JSON lines only.
+    auto speech_sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
+        "/tmp/unchain.speech.jsonl", 1024 * 1024 * 5, 1);
+    auto speech_logger = std::make_shared<spdlog::async_logger>(
+        "speech", speech_sink, spdlog::thread_pool(),
+        spdlog::async_overflow_policy::block);
+
+    // No timestamp prefixes. We will bake the timestamp directly into the JSON.
+    speech_logger->set_pattern("%v");
+    speech_logger->set_level(spdlog::level::info);
+    spdlog::register_logger(speech_logger);
+
     SPDLOG_INFO(
-        "Logging started. Main to stderr, AT-SPI strictly to "
-        "/tmp/unchain_atspi.vomit.jsonl");
+        "Logging online. Main to stderr, vomit to AT-SPI, telemetry to "
+        "/tmp/unchain.speech.jsonl. The void is listening.");
 }
+
 
 auto setup_server(Concurrent::Queue<Unchain::Event>& event_queue) -> void {
     SPDLOG_INFO(
