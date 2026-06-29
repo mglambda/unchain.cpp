@@ -175,49 +175,89 @@ auto atspi_handle_mouse_click(const MouseClickPayload& payload, State* state)
     SPDLOG_DEBUG("Chomp digested. Event shoved into libei.");
 }
 
+struct AtSpiIntel {
+    std::string name;
+    std::string role;
+    std::string description;
+};
 
-auto atspi_query_name(sd_bus* bus, const AtSpiPath& target) -> std::string {
+// The upgraded interrogation helper. Grabs everything we need to judge an element.
+auto interrogate_target(sd_bus* bus, const Unchain::AtSpiPath& target) -> AtSpiIntel {
+    AtSpiIntel intel{"Unknown", "unknown", ""};
     sd_bus_error error = SD_BUS_ERROR_NULL;
-    char* name = nullptr;
 
-    // We interrogate the Name property on the standard Accessible interface
-    int r = sd_bus_get_property_string(
-        bus,
-        target.bus_name.c_str(),
-        target.object_path.c_str(),
-        "org.a11y.atspi.Accessible",
-        "Name",
-        &error,
-        &name);
+    // 1. Interrogate Name (Property)
+    char* name_ptr = nullptr;
+    if (sd_bus_get_property_string(bus, target.bus_name.c_str(), target.object_path.c_str(),
+                                   "org.a11y.atspi.Accessible", "Name", &error, &name_ptr) >= 0) {
+        if (name_ptr && name_ptr[0] != '\0') intel.name = name_ptr;
+        free(name_ptr);
+    }
+    sd_bus_error_free(&error);
+    error = SD_BUS_ERROR_NULL;
 
-    std::string result = "Unknown element";
-    if (r >= 0 && name && name[0] != '\0') {
-        result = name;
+    // 2. Interrogate Description (Property)
+    char* desc_ptr = nullptr;
+    if (sd_bus_get_property_string(bus, target.bus_name.c_str(), target.object_path.c_str(),
+                                   "org.a11y.atspi.Accessible", "Description", &error, &desc_ptr) >= 0) {
+        if (desc_ptr && desc_ptr[0] != '\0') intel.description = desc_ptr;
+        free(desc_ptr);
+    }
+    sd_bus_error_free(&error);
+    error = SD_BUS_ERROR_NULL;
+
+    // 3. Interrogate Role (Method Call)
+    // GetRoleName returns a nice string like "push button" or "frame"
+    sd_bus_message* reply = nullptr;
+    if (sd_bus_call_method(bus, target.bus_name.c_str(), target.object_path.c_str(),
+                           "org.a11y.atspi.Accessible", "GetRoleName", &error, &reply, "") >= 0) {
+        const char* role_ptr = nullptr;
+        if (sd_bus_message_read(reply, "s", &role_ptr) >= 0 && role_ptr) {
+            intel.role = role_ptr;
+        }
+        sd_bus_message_unref(reply);
+    }
+    sd_bus_error_free(&error);
+
+    return intel;
+}
+
+auto handle_focus_change(Unchain::State* state, Unchain::AtSpiPath new_focus) -> void {
+    // 1. Pull the full dossier on this object
+    AtSpiIntel intel = interrogate_target(state->atspi_bus_query, new_focus);
+
+    // 2. Filter out the absolute garbage. 
+    // We do not care if an invisible layout panel or the root application frame got focus.
+    if (intel.role == "frame" || intel.role == "application" || 
+        intel.role == "panel" || intel.role == "filler" || intel.role == "window") {
+        SPDLOG_DEBUG("🗑️ FOCUS DROPPED (Background Element) -> Role: {}", intel.role);
+        return;
     }
 
-    sd_bus_error_free(&error);
-    free(name);
-    return result;
-}
+    SPDLOG_INFO("🎯 FOCUS ACCEPTED -> Role: [{}], Name: [{}], Desc: [{}]", 
+                 intel.role, intel.name, intel.description);
 
-	
-auto handle_focus_change(State* state, AtSpiPath new_focus) -> void {
-    SPDLOG_DEBUG("🎯 FOCUS SECURED -> App: {}, Object: {}", 
-                 new_focus.bus_name, new_focus.object_path);
-
-    // 1. Shush the current speech. We are moving on.
-    state->tts.stop();
-
-    // 2. Log it into your peasant ring buffer
+    // 3. Update the peasant ring buffer
     state->update_focus(new_focus);
 
-    // 3. Interrogate the target to get the actual text
-    // (We use atspi_bus_query so we don't stall the monitor bus)
-    std::string element_name = atspi_query_name(state->atspi_bus_query, new_focus);
+    // 4. Shush the current speech ONLY if we are actually about to say something new
+    state->tts.stop();
 
-    // 4. Blast it to the void
-    state->tts.speak_fmt(Unchain::TTSPriority::TEXT, "{}", element_name);
+    // 5. Construct a slightly less braindead speech payload
+    std::string payload = intel.name;
+    if (payload == "Unknown" && !intel.description.empty()) {
+        payload = intel.description;
+    }
+    
+    // Fallback so you know it's a nameless element of a specific type
+    if (payload == "Unknown") {
+        payload = "Unlabeled " + intel.role; 
+    }
+
+    // Blast it
+    state->tts.speak_fmt(Unchain::TTSPriority::TEXT, "{}", payload);
 }
+	
 
 auto atspi_dispatch(sd_bus_message* m, void* userdata,
                     [[maybe_unused]] sd_bus_error* ret_error) -> int {
