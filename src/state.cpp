@@ -175,115 +175,99 @@ auto atspi_handle_mouse_click(const MouseClickPayload& payload, State* state)
     SPDLOG_DEBUG("Chomp digested. Event shoved into libei.");
 }
 
+
+auto atspi_query_name(sd_bus* bus, const AtSpiPath& target) -> std::string {
+    sd_bus_error error = SD_BUS_ERROR_NULL;
+    char* name = nullptr;
+
+    // We interrogate the Name property on the standard Accessible interface
+    int r = sd_bus_get_property_string(
+        bus,
+        target.bus_name.c_str(),
+        target.object_path.c_str(),
+        "org.a11y.atspi.Accessible",
+        "Name",
+        &error,
+        &name);
+
+    std::string result = "Unknown element";
+    if (r >= 0 && name && name[0] != '\0') {
+        result = name;
+    }
+
+    sd_bus_error_free(&error);
+    free(name);
+    return result;
+}
+
+	
+auto handle_focus_change(State* state, AtSpiPath new_focus) -> void {
+    SPDLOG_DEBUG("🎯 FOCUS SECURED -> App: {}, Object: {}", 
+                 new_focus.bus_name, new_focus.object_path);
+
+    // 1. Shush the current speech. We are moving on.
+    state->tts.stop();
+
+    // 2. Log it into your peasant ring buffer
+    state->update_focus(new_focus);
+
+    // 3. Interrogate the target to get the actual text
+    // (We use atspi_bus_query so we don't stall the monitor bus)
+    std::string element_name = atspi_query_name(state->atspi_bus_query, new_focus);
+
+    // 4. Blast it to the void
+    state->tts.speak_fmt(Unchain::TTSPriority::TEXT, "{}", element_name);
+}
+
 auto atspi_dispatch(sd_bus_message* m, void* userdata,
                     [[maybe_unused]] sd_bus_error* ret_error) -> int {
     auto* state = static_cast<Unchain::State*>(userdata);
-
+    
     const char* member = sd_bus_message_get_member(m);
     const char* interface = sd_bus_message_get_interface(m);
     const char* path = sd_bus_message_get_path(m);
     const char* sender = sd_bus_message_get_sender(m);
-    const char* destination = sd_bus_message_get_destination(m);
-
-    // Get the complete signature (e.g., "siiva{sv}")
-    const char* signature = sd_bus_message_get_signature(m, 1);
-
-    // Decode the message type so you actually know what you're looking at
-    uint8_t type;
-    sd_bus_message_get_type(m, &type);
-    const char* type_str = "Unknown";
-    switch (type) {
-        case SD_BUS_MESSAGE_METHOD_CALL:
-            type_str = "Call";
-            break;
-        case SD_BUS_MESSAGE_METHOD_RETURN:
-            type_str = "Return";
-            break;
-        case SD_BUS_MESSAGE_METHOD_ERROR:
-            type_str = "Error";
-            break;
-        case SD_BUS_MESSAGE_SIGNAL:
-            type_str = "Signal";
-            break;
-    }
-
-    auto vomit = spdlog::get(
-        "vomit");  // Make sure this matches the name in setup_logging
-    if (vomit) {
-        // Double braces {{ and }} escape the JSON brackets for the fmt library.
-        // We use a raw string literal R"()" so we don't have to escape the
-        // quotes.
-        vomit->debug(
-            R"({{"type": "{}", "sender": "{}", "destination": "{}", "interface": "{}", "member": "{}", "path": "{}", "signature": "{}"}})",
-            type_str, sender ? sender : "null",
-            destination ? destination : "Broadcast",
-            interface ? interface : "null", member ? member : "null",
-            path ? path : "null", signature ? signature : "empty");
-    }
 
     if (!member || !interface) return 1;
 
     std::string member_str(member);
     std::string interface_str(interface);
 
-    // Keep the old mouse generation logic for debugging / legacy support
+    // Legacy debug garbage
     if (member_str == "GenerateMouseEvent") {
         int32_t x = 0;
         int32_t y = 0;
         const char* button_ptr = nullptr;
         if (sd_bus_message_read(m, "iis", &x, &y, &button_ptr) >= 0) {
-            // Note: you might need to adapt this if you completely removed
-            // MouseClickPayload and atspi_handle_mouse_click, but leaving it as
-            // you had it.
-            MouseClickPayload payload{
-                x, y, button_ptr ? std::string(button_ptr) : ""};
+            MouseClickPayload payload{x, y, button_ptr ? std::string(button_ptr) : ""};
             atspi_handle_mouse_click(payload, state);
-        } else {
-            SPDLOG_ERROR("[AT] Failed to unpack GenerateMouseEvent. Shocker.");
         }
     }
-    // THE ORIGINAL TRAP: Catching explicit Focus events
-    else if (interface_str == "org.a11y.atspi.Event.Focus" &&
-             member_str == "Focus") {
+    // THE ORIGINAL TRAP: Explicit Focus events
+    else if (interface_str == "org.a11y.atspi.Event.Focus" && member_str == "Focus") {
         if (sender && path) {
-            Unchain::AtSpiPath new_focus{std::string(sender),
-                                         std::string(path)};
-            SPDLOG_DEBUG("🎯 FOCUS SECURED (Explicit) -> App: {}, Object: {}",
-                         new_focus.bus_name, new_focus.object_path);
-
-            state->update_focus(std::move(new_focus));
+            handle_focus_change(state, Unchain::AtSpiPath{sender, path});
         }
     }
-    // THE GTK TRAP: Catching StateChanged events and hunting for "focused" = 1
-    else if (interface_str == "org.a11y.atspi.Event.Object" &&
-             member_str == "StateChanged") {
+    // THE GTK TRAP: StateChanged = "focused"
+    else if (interface_str == "org.a11y.atspi.Event.Object" && member_str == "StateChanged") {
         const char* state_type = nullptr;
         int32_t detail1 = 0;
         int32_t detail2 = 0;
 
-        // We only care about the first three items: 's' (string) and 'ii' (two
-        // ints).
-        if (sd_bus_message_read(m, "sii", &state_type, &detail1, &detail2) >=
-            0) {
-            // detail1 == 1 means it GAINED focus.
-            if (state_type && std::string(state_type) == "focused" &&
-                detail1 == 1) {
+        if (sd_bus_message_read(m, "sii", &state_type, &detail1, &detail2) >= 0) {
+            if (state_type && std::string(state_type) == "focused" && detail1 == 1) {
                 if (sender && path) {
-                    Unchain::AtSpiPath new_focus{std::string(sender),
-                                                 std::string(path)};
-                    SPDLOG_DEBUG(
-                        "🎯 FOCUS SECURED (GTK State) -> App: {}, Object: {}",
-                        new_focus.bus_name, new_focus.object_path);
-                    state->update_focus(std::move(new_focus));
+                    handle_focus_change(state, Unchain::AtSpiPath{sender, path});
                 }
             }
         }
     }
 
-    // Always return 1 so systemd shuts up and doesn't spam error replies
+    // Always return 1 so systemd shuts up
     return 1;
 }
-
+	
 // Phase 1: The Wiretap Subscription (The completely silent, local way)
 auto atspi_register_eavesdrop(State* state) -> void {
     // We are a monitor, so we are read-only. We cannot send AddMatch requests.
