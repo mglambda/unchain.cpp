@@ -58,29 +58,39 @@ auto inject_pointer_event(Unchain::State& state, int32_t x, int32_t y,
     SPDLOG_DEBUG("Event shoved into libei. Slay.");
 }
 
-auto inject_pointer_click(Unchain::State& state, int32_t x, int32_t y, const std::string& button) -> void {
+auto inject_pointer_click(Unchain::State& state, int32_t x, int32_t y,
+                          const std::string& button) -> void {
     if (!state.pointer_device) {
-        SPDLOG_ERROR("No virtual pointer device. Wayland compositor says no. We're cooked.");
+        SPDLOG_ERROR(
+            "No virtual pointer device. Wayland compositor says no. We're "
+            "cooked.");
         return;
     }
 
     // Decode the button
     uint32_t button_code = BTN_LEFT;
-    if (button == "right") button_code = BTN_RIGHT;
-    else if (button == "middle") button_code = BTN_MIDDLE;
+    if (button == "right")
+        button_code = BTN_RIGHT;
+    else if (button == "middle")
+        button_code = BTN_MIDDLE;
 
-    SPDLOG_DEBUG("Injecting full monolithic click -> X:{} Y:{} Btn:{}", x, y, button);
+    SPDLOG_DEBUG("Injecting full monolithic click -> X:{} Y:{} Btn:{}", x, y,
+                 button);
 
     // 1. Take the wheel
-    ei_device_start_emulating(state.pointer_device, static_cast<uint32_t>(state.ei_sequence_number++));
+    ei_device_start_emulating(
+        state.pointer_device,
+        static_cast<uint32_t>(state.ei_sequence_number++));
 
     // 2. Warp to the target
-    ei_device_pointer_motion_absolute(state.pointer_device, static_cast<double>(x), static_cast<double>(y));
+    ei_device_pointer_motion_absolute(
+        state.pointer_device, static_cast<double>(x), static_cast<double>(y));
 
     // 3. Generate initial timestamp
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    uint64_t time_usec = (static_cast<uint64_t>(ts.tv_sec) * 1000000ULL) + (static_cast<uint64_t>(ts.tv_nsec) / 1000ULL);
+    uint64_t time_usec = (static_cast<uint64_t>(ts.tv_sec) * 1000000ULL) +
+                         (static_cast<uint64_t>(ts.tv_nsec) / 1000ULL);
 
     // 4. THE DOWN PRESS
     ei_device_button_button(state.pointer_device, button_code, true);
@@ -88,18 +98,18 @@ auto inject_pointer_click(Unchain::State& state, int32_t x, int32_t y, const std
 
     // 5. Wayland is needy. Give the compositor 20ms to register the down-press.
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    time_usec += 20000; 
+    time_usec += 20000;
 
     // 6. THE UP RELEASE
     ei_device_button_button(state.pointer_device, button_code, false);
     ei_device_frame(state.pointer_device, time_usec);
 
-    // 7. Give the wheel back. 
+    // 7. Give the wheel back.
     ei_device_stop_emulating(state.pointer_device);
-    
+
     SPDLOG_DEBUG("Monolithic click cycle digested. Target neutralized.");
 }
-	
+
 // The container for our inevitable disappointment when the data is wrong
 struct FocusEventData {
     std::string sender_bus;
@@ -181,15 +191,18 @@ struct AtSpiIntel {
     std::string description;
 };
 
-// The upgraded interrogation helper. Grabs everything we need to judge an element.
-auto interrogate_target(sd_bus* bus, const Unchain::AtSpiPath& target) -> AtSpiIntel {
+// The upgraded interrogation helper. Grabs everything we need to judge an
+// element.
+auto interrogate_target(sd_bus* bus, const Unchain::AtSpiPath& target)
+    -> AtSpiIntel {
     AtSpiIntel intel{"Unknown", "unknown", ""};
     sd_bus_error error = SD_BUS_ERROR_NULL;
 
     // 1. Interrogate Name (Property)
     char* name_ptr = nullptr;
-    if (sd_bus_get_property_string(bus, target.bus_name.c_str(), target.object_path.c_str(),
-                                   "org.a11y.atspi.Accessible", "Name", &error, &name_ptr) >= 0) {
+    if (sd_bus_get_property_string(
+            bus, target.bus_name.c_str(), target.object_path.c_str(),
+            "org.a11y.atspi.Accessible", "Name", &error, &name_ptr) >= 0) {
         if (name_ptr && name_ptr[0] != '\0') intel.name = name_ptr;
         free(name_ptr);
     }
@@ -198,8 +211,10 @@ auto interrogate_target(sd_bus* bus, const Unchain::AtSpiPath& target) -> AtSpiI
 
     // 2. Interrogate Description (Property)
     char* desc_ptr = nullptr;
-    if (sd_bus_get_property_string(bus, target.bus_name.c_str(), target.object_path.c_str(),
-                                   "org.a11y.atspi.Accessible", "Description", &error, &desc_ptr) >= 0) {
+    if (sd_bus_get_property_string(bus, target.bus_name.c_str(),
+                                   target.object_path.c_str(),
+                                   "org.a11y.atspi.Accessible", "Description",
+                                   &error, &desc_ptr) >= 0) {
         if (desc_ptr && desc_ptr[0] != '\0') intel.description = desc_ptr;
         free(desc_ptr);
     }
@@ -209,8 +224,10 @@ auto interrogate_target(sd_bus* bus, const Unchain::AtSpiPath& target) -> AtSpiI
     // 3. Interrogate Role (Method Call)
     // GetRoleName returns a nice string like "push button" or "frame"
     sd_bus_message* reply = nullptr;
-    if (sd_bus_call_method(bus, target.bus_name.c_str(), target.object_path.c_str(),
-                           "org.a11y.atspi.Accessible", "GetRoleName", &error, &reply, "") >= 0) {
+    if (sd_bus_call_method(bus, target.bus_name.c_str(),
+                           target.object_path.c_str(),
+                           "org.a11y.atspi.Accessible", "GetRoleName", &error,
+                           &reply, "") >= 0) {
         const char* role_ptr = nullptr;
         if (sd_bus_message_read(reply, "s", &role_ptr) >= 0 && role_ptr) {
             intel.role = role_ptr;
@@ -222,25 +239,35 @@ auto interrogate_target(sd_bus* bus, const Unchain::AtSpiPath& target) -> AtSpiI
     return intel;
 }
 
-auto handle_focus_change(Unchain::State* state, Unchain::AtSpiPath new_focus) -> void {
+auto handle_focus_change(Unchain::State* state, Unchain::AtSpiPath new_focus)
+    -> void {
+    if (state->is_recently_focused(new_focus.object_path)) {
+        SPDLOG_DEBUG("🗑️ FOCUS DROPPED (Duplicate) -> Path: {}",
+                     new_focus.object_path);
+        return;
+    }
     // 1. Pull the full dossier on this object
     AtSpiIntel intel = interrogate_target(state->atspi_bus_query, new_focus);
 
-    // 2. Filter out the absolute garbage. 
-    // We do not care if an invisible layout panel or the root application frame got focus.
-    if (intel.role == "frame" || intel.role == "application" || 
-        intel.role == "panel" || intel.role == "filler" || intel.role == "window") {
-        SPDLOG_DEBUG("🗑️ FOCUS DROPPED (Background Element) -> Role: {}", intel.role);
+    // 2. Filter out the absolute garbage.
+    // We do not care if an invisible layout panel or the root application frame
+    // got focus.
+    if (intel.role == "frame" || intel.role == "application" ||
+        intel.role == "panel" || intel.role == "filler" ||
+        intel.role == "window") {
+        SPDLOG_DEBUG("🗑️ FOCUS DROPPED (Background Element) -> Role: {}",
+                     intel.role);
         return;
     }
 
-    SPDLOG_INFO("🎯 FOCUS ACCEPTED -> Role: [{}], Name: [{}], Desc: [{}]", 
-                 intel.role, intel.name, intel.description);
+    SPDLOG_INFO("🎯 FOCUS ACCEPTED -> Role: [{}], Name: [{}], Desc: [{}]",
+                intel.role, intel.name, intel.description);
 
     // 3. Update the peasant ring buffer
     state->update_focus(new_focus);
 
-    // 4. Shush the current speech ONLY if we are actually about to say something new
+    // 4. Shush the current speech ONLY if we are actually about to say
+    // something new
     state->tts.stop();
 
     // 5. Construct a slightly less braindead speech payload
@@ -248,21 +275,20 @@ auto handle_focus_change(Unchain::State* state, Unchain::AtSpiPath new_focus) ->
     if (payload == "Unknown" && !intel.description.empty()) {
         payload = intel.description;
     }
-    
+
     // Fallback so you know it's a nameless element of a specific type
     if (payload == "Unknown") {
-        payload = "Unlabeled " + intel.role; 
+        payload = "Unlabeled " + intel.role;
     }
 
     // Blast it
     state->tts.speak_fmt(Unchain::TTSPriority::TEXT, "{}", payload);
 }
-	
 
 auto atspi_dispatch(sd_bus_message* m, void* userdata,
                     [[maybe_unused]] sd_bus_error* ret_error) -> int {
     auto* state = static_cast<Unchain::State*>(userdata);
-    
+
     const char* member = sd_bus_message_get_member(m);
     const char* interface = sd_bus_message_get_interface(m);
     const char* path = sd_bus_message_get_path(m);
@@ -279,26 +305,32 @@ auto atspi_dispatch(sd_bus_message* m, void* userdata,
         int32_t y = 0;
         const char* button_ptr = nullptr;
         if (sd_bus_message_read(m, "iis", &x, &y, &button_ptr) >= 0) {
-            MouseClickPayload payload{x, y, button_ptr ? std::string(button_ptr) : ""};
+            MouseClickPayload payload{
+                x, y, button_ptr ? std::string(button_ptr) : ""};
             atspi_handle_mouse_click(payload, state);
         }
     }
     // THE ORIGINAL TRAP: Explicit Focus events
-    else if (interface_str == "org.a11y.atspi.Event.Focus" && member_str == "Focus") {
+    else if (interface_str == "org.a11y.atspi.Event.Focus" &&
+             member_str == "Focus") {
         if (sender && path) {
             handle_focus_change(state, Unchain::AtSpiPath{sender, path});
         }
     }
     // THE GTK TRAP: StateChanged = "focused"
-    else if (interface_str == "org.a11y.atspi.Event.Object" && member_str == "StateChanged") {
+    else if (interface_str == "org.a11y.atspi.Event.Object" &&
+             member_str == "StateChanged") {
         const char* state_type = nullptr;
         int32_t detail1 = 0;
         int32_t detail2 = 0;
 
-        if (sd_bus_message_read(m, "sii", &state_type, &detail1, &detail2) >= 0) {
-            if (state_type && std::string(state_type) == "focused" && detail1 == 1) {
+        if (sd_bus_message_read(m, "sii", &state_type, &detail1, &detail2) >=
+            0) {
+            if (state_type && std::string(state_type) == "focused" &&
+                detail1 == 1) {
                 if (sender && path) {
-                    handle_focus_change(state, Unchain::AtSpiPath{sender, path});
+                    handle_focus_change(state,
+                                        Unchain::AtSpiPath{sender, path});
                 }
             }
         }
@@ -307,7 +339,7 @@ auto atspi_dispatch(sd_bus_message* m, void* userdata,
     // Always return 1 so systemd shuts up
     return 1;
 }
-	
+
 // Phase 1: The Wiretap Subscription (The completely silent, local way)
 auto atspi_register_eavesdrop(State* state) -> void {
     // We are a monitor, so we are read-only. We cannot send AddMatch requests.
@@ -531,13 +563,10 @@ auto xdg_desktop_handshake(sd_bus* bus) -> int {
 }
 
 // --- The Monolith Constructor ---
-// Notice the initializer list. Order matters. The queue is stored, 
+// Notice the initializer list. Order matters. The queue is stored,
 // the config manager boots, and the TTS binds to both of them.
-State::State(Concurrent::Queue<Event>& queue) 
-    : event_queue_(queue), 
-      config_manager(), 
-      tts(queue, config_manager) {
-          
+State::State(Concurrent::Queue<Event>& queue)
+    : event_queue_(queue), config_manager(), tts(queue, config_manager) {
     // --- 1. Initialize libei ---
     ei_ctx = ei_new_sender(nullptr);
     if (!ei_ctx) throw std::runtime_error("Failed to allocate libei context.");
@@ -822,4 +851,54 @@ auto State::get_bounding_box(const AtSpiPath& target)
     SPDLOG_DEBUG("Extents acquired -> X:{} Y:{} W:{} H:{}", x, y, w, h);
     return BoundingBox{x, y, w, h};
 }
+
+// The modernized deduplication scanner
+auto State::is_recently_focused(const std::string& path) const -> bool {
+    auto now = std::chrono::steady_clock::now();
+
+    for (const auto& item : focus_cache) {
+        if (item.path.object_path == path) {
+            auto delta = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             now - item.timestamp)
+                             .count();
+
+            // If it's the exact same object and fired within 50ms,
+            // it's a broken UI toolkit double-bounce. Drop it.
+            if (delta < 50) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+auto State::get_current_focus() const -> std::optional<AtSpiPath> {
+    if (focus_cache.empty()) {
+        return std::nullopt;
+    }
+    // Since update_focus pushes to the back, the current focus
+    // is always the last element in the vector.
+    return focus_cache.back().path;
+}
+
+auto State::update_focus(AtSpiPath new_focus) -> void {
+    auto now = std::chrono::steady_clock::now();
+
+    // If it already exists elsewhere in the cache from an older interaction,
+    // we clean it out so we don't hoard stale entries.
+    auto it = std::remove_if(focus_cache.begin(), focus_cache.end(),
+                             [&new_focus](const FocusCacheItem& item) {
+                                 return item.path.object_path ==
+                                        new_focus.object_path;
+                             });
+    focus_cache.erase(it, focus_cache.end());
+
+    // Maintain the ceiling of your precious ring buffer
+    if (focus_cache.size() >= MAX_CACHE_SIZE) {
+        focus_cache.erase(focus_cache.begin());
+    }
+
+    // Push the fresh navigation data with its birth certificate
+    focus_cache.push_back(FocusCacheItem{std::move(new_focus), now});
+}
+
 }  // namespace Unchain
