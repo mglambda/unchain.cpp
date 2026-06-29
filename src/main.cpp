@@ -1,4 +1,4 @@
-#include "commands.hpp"
+#include "events.hpp"
 #include "oatpp/network/Server.hpp"
 #include "oatpp/network/tcp/server/ConnectionProvider.hpp"
 #include "oatpp/parser/json/mapping/ObjectMapper.hpp"
@@ -63,14 +63,14 @@ auto setup_logging() -> void {
         "/tmp/unchain_atspi.vomit.jsonl");
 }
 
-auto setup_server(Concurrent::Queue<Unchain::Command>& command_queue) -> void {
+auto setup_server(Concurrent::Queue<Unchain::Event>& event_queue) -> void {
     SPDLOG_INFO(
         "Spawning HTTP server thread. Abandon all hope, ye who enter here.");
 
     // Spin up a detached background thread.
-    // We capture command_queue by reference because it lives forever in main()
+    // We capture event_queue by reference because it lives forever in main()
     // anyway.
-    std::thread([&command_queue]() {
+    std::thread([&event_queue]() {
         try {
             // Oat++ requires you to explicitly initialize its internal
             // environment. If you forget this, it segfaults. Classic C++.
@@ -85,7 +85,7 @@ auto setup_server(Concurrent::Queue<Unchain::Command>& command_queue) -> void {
 
             // 3. Instantiate your custom controller and wire it to the router
             auto myController =
-                std::make_shared<Unchain::Server>(objectMapper, command_queue);
+                std::make_shared<Unchain::Server>(objectMapper, event_queue);
             router->addController(myController);
 
             // 4. Create the connection handler
@@ -126,12 +126,12 @@ auto setup_server(Concurrent::Queue<Unchain::Command>& command_queue) -> void {
                   // doesn't kill the app.
 }
 
-auto command_dispatch(Unchain::State& state, Unchain::Command& cmd) -> void {
+auto event_dispatch(Unchain::State& state, Unchain::Event& event) -> void {
+	using namespace Unchain;
     // std::visit is just a switch statement for variants.
-    // Note: Passed cmd by non-const reference so we can modify the promise.
     std::visit(
-        Unchain::overloaded{
-            [&state](const Unchain::SimulateClickFocus& s) {
+        event_overload{
+            [&state](const SimulateClickFocusCommand& s) {
                 SPDLOG_DEBUG(
                     "Command received: SimulateClickFocus. Button: {} "
                     "x_offset: {} y_offset: {}",
@@ -158,7 +158,7 @@ auto command_dispatch(Unchain::State& state, Unchain::Command& cmd) -> void {
                 inject_pointer_click(state, cx + s.x_offset, cy + s.y_offset,
                                      s.button);
             },
-            [&state](const Unchain::SimulateClickXY& s) {
+            [&state](const SimulateClickXYCommand& s) {
                 SPDLOG_DEBUG(
                     "Command received: SimulateClickXY. X: {}, Y: {}. Blindly "
                     "firing.",
@@ -168,12 +168,12 @@ auto command_dispatch(Unchain::State& state, Unchain::Command& cmd) -> void {
                 inject_pointer_event(state, s.x, s.y, s.button, s.is_press);
             },
 
-            [&state](const Unchain::QueryFocus& s) {
+            [&state](const QueryFocusRequest& s) {
                 SPDLOG_DEBUG("Command received: QueryFocus. URL: {}.",
                              s.callback_url);
                 // TODO: Query focus
             },
-            [&state](Unchain::GetBoundingBox& g) {
+            [&state](GetBoundingBoxRequest& g) {
                 SPDLOG_DEBUG("Command received: GetBoundingBox.");
 
                 // 1. Get current focus from our ring buffer
@@ -192,12 +192,11 @@ auto command_dispatch(Unchain::State& state, Unchain::Command& cmd) -> void {
                 // 3. Fulfill the future so the web thread wakes up
                 g.promise.set_value(bbox);
             },
-            [&state](const Unchain::SelectConfigCommand& s) {
+            [&state](const SelectConfigCommand& s) {
                 SPDLOG_DEBUG(
                     "Command received: SelectConfigCommand. Swapping to "
                     "profile: {}",
                     s.profile_key);
-                // Assuming your State object has a config_manager member
                 state.config_manager.select_config(s.profile_key);
             },
             [&state](const Unchain::UpdateConfigCommand& u) {
@@ -212,7 +211,7 @@ auto command_dispatch(Unchain::State& state, Unchain::Command& cmd) -> void {
                 // refreshes its state.
                 state.config_manager.select_config(u.profile_key);
             },
-            [&state](const Unchain::SaveConfigCommand& s) {
+            [&state](const SaveConfigCommand& s) {
                 if (s.config_key.has_value()) {
                     SPDLOG_DEBUG(
                         "Command received: SaveConfigCommand. Sniping profile: "
@@ -227,17 +226,17 @@ auto command_dispatch(Unchain::State& state, Unchain::Command& cmd) -> void {
                     state.config_manager.save_all_configs_to_disk();
                 }
             }},
-        cmd);
+        event);
 }
 
 auto main() -> int {
     try {
         setup_logging();
-        // get the command queue ready first
-        auto command_queue = Concurrent::Queue<Unchain::Command>{};
+        // get the event queue ready first
+        auto event_queue = Concurrent::Queue<Unchain::Event>{};
 
         // spawn the server. runs on its own thread
-        setup_server(command_queue);
+        setup_server(event_queue);
         // This spins up the context, steals the AT-SPI address, and links
         // everything
         Unchain::State state;
@@ -250,9 +249,9 @@ auto main() -> int {
 
         while (true) {
             // check for commands
-            auto cmd = command_queue.try_pop();
-            if (cmd) {
-                command_dispatch(state, *cmd);
+            auto event = event_queue.try_pop();
+            if (event) {
+                event_dispatch(state, *event);
             }
 
             // Get the live array of file descriptors (Libei, SessionBus,

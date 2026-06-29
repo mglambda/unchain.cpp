@@ -1,6 +1,6 @@
 #pragma once
 
-#include "commands.hpp"
+#include "events.hpp"
 #include "config.hpp"
 #include "oatpp/core/Types.hpp"
 #include "oatpp/core/macro/codegen.hpp"
@@ -46,9 +46,9 @@ class BoundingBoxDTO : public oatpp::DTO {
 
 struct Server : public oatpp::web::server::api::ApiController {
     Server(const std::shared_ptr<ObjectMapper>& objectMapper,
-           Concurrent::Queue<Command>& queue)
+           Concurrent::Queue<Event>& queue)
         : oatpp::web::server::api::ApiController(objectMapper),
-          command_queue_(queue) {}
+          event_queue_(queue) {}
 
     ENDPOINT("POST", "/v1/simulate_click_focus", simulate_click_focus,
              BODY_DTO(Object<SimulateClickFocusDTO>, body)) {
@@ -56,7 +56,7 @@ struct Server : public oatpp::web::server::api::ApiController {
         int32_t x_off = body->x_offset.getValue(0);
         int32_t y_off = body->y_offset.getValue(0);
 
-        command_queue_.push(SimulateClickFocus{
+        event_queue_.push(SimulateClickFocusCommand{
             .button = btn_val, .x_offset = x_off, .y_offset = y_off});
 
         return createResponse(Status::CODE_200, "Queued.");
@@ -70,7 +70,7 @@ struct Server : public oatpp::web::server::api::ApiController {
 
         // 2. Wrap it in a command and push to the queue
         // Note: We are moving the promise into the command
-        command_queue_.push(GetBoundingBox{std::move(promise)});
+        event_queue_.push(GetBoundingBoxRequest{std::move(promise)});
 
         // 3. BLOCK the HTTP thread until the main thread fulfills the promise
         auto bbox = future.get();
@@ -101,7 +101,7 @@ struct Server : public oatpp::web::server::api::ApiController {
         Unchain::config_key_t key = profile_key->c_str();
 
         // Push to your main thread command queue
-        command_queue_.push(Unchain::SelectConfigCommand{.profile_key = key});
+        event_queue_.push(SelectConfigCommand{.profile_key = key});
 
         return createResponse(Status::CODE_200, "Profile swap queued. No cap.");
     }
@@ -121,7 +121,7 @@ struct Server : public oatpp::web::server::api::ApiController {
         Unchain::config_key_t key = profile_key->c_str();
 
         // Push the update command containing the data payload
-        command_queue_.push(Unchain::UpdateConfigCommand{
+        event_queue_.push(UpdateConfigCommand{
             .profile_key = key, .config_data = config_dto});
 
         return createResponse(Status::CODE_200, "Profile update queued. Real.");
@@ -144,14 +144,14 @@ struct Server : public oatpp::web::server::api::ApiController {
             cmd.config_key = std::nullopt;
         }
 
-        command_queue_.push(cmd);
+        event_queue_.push(cmd);
 
         return createResponse(Status::CODE_200,
                               "Save command shoved into the void. Slay.");
     }
 
 private:
-    Concurrent::Queue<Command>& command_queue_;
+    Concurrent::Queue<Event>& event_queue_;
 };
 
 #include OATPP_CODEGEN_END(ApiController)

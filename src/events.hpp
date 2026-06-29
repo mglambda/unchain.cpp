@@ -1,11 +1,11 @@
 #pragma once
 
+#include "config.hpp"
 #include <future>
 #include <memory>
 #include <optional>
 #include <string>
 #include <variant>
-#include "config.hpp"
 
 namespace Unchain {
 struct BoundingBox {
@@ -21,26 +21,28 @@ struct BoundingBox {
     }
 };
 
-struct SimulateClickFocus {
+// stuff below goes on the event queue
+
+struct SimulateClickFocusCommand {
     std::string button;
     int32_t x_offset = 0;
     int32_t y_offset = 0;
 };
 
-struct GetBoundingBox {
+struct GetBoundingBoxRequest {
     // No more shared_ptr. Just the promise itself.
     // The variant will handle the move-only semantics for us.
     std::promise<std::optional<BoundingBox>> promise;
 };
 
-struct SimulateClickXY {
+struct SimulateClickXYCommand {
     int32_t x;
     int32_t y;
     std::string button;
     bool is_press;
 };
 
-struct QueryFocus {
+struct QueryFocusRequest {
     std::string callback_url;
 };
 
@@ -56,26 +58,23 @@ struct UpdateConfigCommand {
     oatpp::Object<Config> config_data;
 };
 
-
-
 struct SaveConfigCommand {
     // If it has a value, we snipe it. If nullopt, we carpet bomb the disk.
     std::optional<config_key_t> config_key;
 };
 
-
-	
 // The Sum Type
-using Command =
-    std::variant<SimulateClickFocus, SimulateClickXY, QueryFocus,
-                 GetBoundingBox, UpdateConfigCommand, SelectConfigCommand, SaveConfigCommand>;
+using Event =
+    std::variant<SimulateClickFocusCommand, SimulateClickXYCommand,
+                 QueryFocusRequest, GetBoundingBoxRequest, UpdateConfigCommand,
+                 SelectConfigCommand, SaveConfigCommand>;
 
 // Pattern matching boilerplate
 template <class... Ts>
-struct overloaded : Ts... {
+struct event_overload : Ts... {
     using Ts::operator()...;
 };
 template <class... Ts>
-overloaded(Ts...) -> overloaded<Ts...>;
+event_overload(Ts...) -> event_overload<Ts...>;
 
 }  // namespace Unchain
