@@ -185,14 +185,37 @@ auto atspi_handle_mouse_click(const MouseClickPayload& payload, State* state)
     SPDLOG_DEBUG("Chomp digested. Event shoved into libei.");
 }
 
+#include <spdlog/fmt/fmt.h>
+
 struct AtSpiIntel {
     std::string name;
     std::string role;
     std::string description;
 };
 
-// The upgraded interrogation helper. Grabs everything we need to judge an
-// element.
+// A microscopic helper to prevent UI quotes from violently destroying your JSON
+// dataset
+auto escape_json(const std::string& s) -> std::string {
+    std::string result;
+    result.reserve(s.length());
+    for (char c : s) {
+        if (c == '"')
+            result += "\\\"";
+        else if (c == '\\')
+            result += "\\\\";
+        else if (c == '\n')
+            result += "\\n";
+        else if (c == '\r')
+            result += "\\r";
+        else if (c == '\t')
+            result += "\\t";
+        else
+            result += c;
+    }
+    return result;
+}
+
+// The upgraded interrogation helper
 auto interrogate_target(sd_bus* bus, const Unchain::AtSpiPath& target)
     -> AtSpiIntel {
     AtSpiIntel intel{"Unknown", "unknown", ""};
@@ -222,7 +245,6 @@ auto interrogate_target(sd_bus* bus, const Unchain::AtSpiPath& target)
     error = SD_BUS_ERROR_NULL;
 
     // 3. Interrogate Role (Method Call)
-    // GetRoleName returns a nice string like "push button" or "frame"
     sd_bus_message* reply = nullptr;
     if (sd_bus_call_method(bus, target.bus_name.c_str(),
                            target.object_path.c_str(),
@@ -241,47 +263,71 @@ auto interrogate_target(sd_bus* bus, const Unchain::AtSpiPath& target)
 
 auto handle_focus_change(Unchain::State* state, Unchain::AtSpiPath new_focus)
     -> void {
+    auto telemetry = spdlog::get("speech");
+
+    // A lambda to easily blast unified JSON telemetry to the file without
+    // repeating code
+    auto log_telemetry = [&](const std::string& action, const AtSpiIntel& intel,
+                             const std::string& tts_payload) {
+        if (!telemetry) return;
+
+        // Double braces {{ and }} escape the fmt formatter.
+        std::string json = fmt::format(
+            R"({{"event": "focus_processed", "bus_name": "{}", "object_path": "{}", "intel": {{"role": "{}", "name": "{}", "description": "{}"}}, "action": "{}", "tts_payload": "{}"}})",
+            escape_json(new_focus.bus_name), escape_json(new_focus.object_path),
+            escape_json(intel.role), escape_json(intel.name),
+            escape_json(intel.description), action, escape_json(tts_payload));
+        telemetry->info(json);
+    };
+
+    // 1. Time-based Deduplication Check
     if (state->is_recently_focused(new_focus.object_path)) {
         SPDLOG_DEBUG("🗑️ FOCUS DROPPED (Duplicate) -> Path: {}",
                      new_focus.object_path);
+
+        // Telemetry gets an empty dummy intel struct since we didn't waste time
+        // interrogating
+        log_telemetry("DROPPED_BY_TIME", AtSpiIntel{"", "", ""}, "");
         return;
     }
-    // 1. Pull the full dossier on this object
+
+    // 2. Pull the full dossier on this object
     AtSpiIntel intel = interrogate_target(state->atspi_bus_query, new_focus);
 
-    // 2. Filter out the absolute garbage.
-    // We do not care if an invisible layout panel or the root application frame
-    // got focus.
+    // 3. Filter out the absolute garbage layout containers
     if (intel.role == "frame" || intel.role == "application" ||
         intel.role == "panel" || intel.role == "filler" ||
         intel.role == "window") {
         SPDLOG_DEBUG("🗑️ FOCUS DROPPED (Background Element) -> Role: {}",
                      intel.role);
+
+        log_telemetry("DROPPED_BY_ROLE", intel, "");
         return;
     }
 
     SPDLOG_INFO("🎯 FOCUS ACCEPTED -> Role: [{}], Name: [{}], Desc: [{}]",
                 intel.role, intel.name, intel.description);
 
-    // 3. Update the peasant ring buffer
+    // 4. Update the FIFO queue
     state->update_focus(new_focus);
 
-    // 4. Shush the current speech ONLY if we are actually about to say
+    // 5. Shush the current speech ONLY if we are actually about to say
     // something new
     state->tts.stop();
 
-    // 5. Construct a slightly less braindead speech payload
+    // 6. Construct the payload
     std::string payload = intel.name;
     if (payload == "Unknown" && !intel.description.empty()) {
         payload = intel.description;
     }
-
-    // Fallback so you know it's a nameless element of a specific type
     if (payload == "Unknown") {
         payload = "Unlabeled " + intel.role;
     }
 
-    // Blast it
+    // 7. Blast the telemetry so the AI can learn from your suffering
+    log_telemetry("ACCEPTED", intel, payload);
+
+    // 8. Speak
     state->tts.speak_fmt(Unchain::TTSPriority::TEXT, "{}", payload);
 }
 
