@@ -80,6 +80,8 @@ private:
     // focus_cache.front() is the oldest focused item in the cache.
     // focus_cache.back() is the most recent focused item.
     std::vector<FocusCacheItem> focus_cache;
+    // this is for e.g. firefox DOM nodes or similar. it shadows the focus_cache
+    std::optional<AtSpiPath> virtual_focus;
 };
 
 // Global injector helpers

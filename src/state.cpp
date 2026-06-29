@@ -915,11 +915,15 @@ auto State::is_recently_focused(const std::string& path) const -> bool {
 }
 
 auto State::get_current_focus() const -> std::optional<AtSpiPath> {
+    // 1. The Shadow Override
+    if (virtual_focus.has_value()) {
+        return virtual_focus;
+    }
+
+    // 2. The Physical Reality
     if (focus_cache.empty()) {
         return std::nullopt;
     }
-    // Since update_focus pushes to the back, the current focus
-    // is always the last element in the vector.
     return focus_cache.back().path;
 }
 
