@@ -18,8 +18,7 @@
 #include <unistd.h>
 auto setup_logging() -> void {
     // 1. Initialize the thread pool for the async loggers
-    // 8192 queue size? Absolutely unhinged behavior, but okay.
-    spdlog::init_thread_pool(8192, 1);
+    spdlog::init_thread_pool(1024, 1);
 
     // 2. The Main Console Logger (Async + Thread-safe)
     auto console_sink = std::make_shared<spdlog::sinks::stderr_color_sink_mt>();
