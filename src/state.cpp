@@ -858,19 +858,16 @@ auto State::is_recently_focused(const std::string& path) const -> bool {
 
     for (const auto& item : focus_cache) {
         if (item.path.object_path == path) {
-            auto delta = std::chrono::duration_cast<std::chrono::milliseconds>(
-                             now - item.timestamp)
-                             .count();
-
-            // If it's the exact same object and fired within 50ms,
-            // it's a broken UI toolkit double-bounce. Drop it.
-            if (delta < 50) {
+            // Notice how clean this is now. No manual .count() casting required
+            // because we are comparing chrono types directly.
+            if ((now - item.timestamp) < DEDUPE_THRESHOLD) {
                 return true;
             }
         }
     }
     return false;
 }
+
 auto State::get_current_focus() const -> std::optional<AtSpiPath> {
     if (focus_cache.empty()) {
         return std::nullopt;

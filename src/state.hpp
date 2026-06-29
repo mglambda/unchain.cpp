@@ -73,8 +73,13 @@ struct State {
     TTS tts;
 
 private:
+    static constexpr std::chrono::milliseconds DEDUPE_THRESHOLD{50};
+    static constexpr size_t MAX_CACHE_SIZE = 10;
+
+    // invariant: focus_cache is always chronologically sorted.
+    // focus_cache.front() is the oldest focused item in the cache.
+    // focus_cache.back() is the most recent focused item.
     std::vector<FocusCacheItem> focus_cache;
-    const size_t MAX_CACHE_SIZE = 10;
 };
 
 // Global injector helpers
