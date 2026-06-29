@@ -506,8 +506,14 @@ auto xdg_desktop_handshake(sd_bus* bus) -> int {
     return ei_fd;
 }
 
-// --- Your Actual Constructor ---
-State::State() {
+// --- The Monolith Constructor ---
+// Notice the initializer list. Order matters. The queue is stored, 
+// the config manager boots, and the TTS binds to both of them.
+State::State(Concurrent::Queue<Event>& queue) 
+    : event_queue_(queue), 
+      config_manager(), 
+      tts(queue, config_manager) {
+          
     // --- 1. Initialize libei ---
     ei_ctx = ei_new_sender(nullptr);
     if (!ei_ctx) throw std::runtime_error("Failed to allocate libei context.");
@@ -520,7 +526,6 @@ State::State() {
 
     // --- 3. Wiretapping the AT-SPI Bus ---
     SPDLOG_INFO("Interrogating session bus for the hidden AT-SPI socket...");
-
     sd_bus_error error = SD_BUS_ERROR_NULL;
     sd_bus_message* reply = nullptr;
     const char* a11y_address = nullptr;
@@ -531,7 +536,6 @@ State::State() {
                            "") < 0) {
         SPDLOG_ERROR("Failed to find AT-SPI bus. Orca is probably dead. {}",
                      (error.message ? error.message : "Unknown error"));
-
         sd_bus_error_free(&error);
         sd_bus_flush_close_unref(session_bus);
         ei_unref(ei_ctx);
@@ -556,6 +560,7 @@ State::State() {
         throw std::runtime_error(
             "Failed to setup AT-SPI monitor bus. Massive L.");
     }
+
     sd_bus_set_bus_client(atspi_bus, 1);
     if (sd_bus_start(atspi_bus) < 0) {
         sd_bus_message_unref(reply);
@@ -574,6 +579,7 @@ State::State() {
         ei_unref(ei_ctx);
         throw std::runtime_error("Failed to setup AT-SPI query bus. Double L.");
     }
+
     sd_bus_set_bus_client(atspi_bus_query, 1);
     if (sd_bus_start(atspi_bus_query) < 0) {
         sd_bus_message_unref(reply);
@@ -583,13 +589,13 @@ State::State() {
         throw std::runtime_error(
             "Failed to start the AT-SPI query bus. Mega cooked.");
     }
-
     sd_bus_message_unref(reply);
 
     // --- THE FORGED BECOMEMONITOR HACK (ONLY ON BUS 1) ---
     SPDLOG_INFO(
         "Bypassing systemd and forging manual BecomeMonitor request...");
     sd_bus_message* m = nullptr;
+
     if (sd_bus_message_new_method_call(
             atspi_bus, &m, "org.freedesktop.DBus", "/org/freedesktop/DBus",
             "org.freedesktop.DBus.Monitoring", "BecomeMonitor") < 0) {
@@ -617,13 +623,11 @@ State::State() {
         throw std::runtime_error(
             "Broker rejected our wiretap. Absolute clown behavior.");
     }
-
     sd_bus_message_unref(m);
     SPDLOG_INFO("AT-SPI wiretap established. We are inside the walls.");
 
     // --- 4. The Great Wayland Fork (libei connection) ---
     const char* socket_path = std::getenv("LIBEI_SOCKET");
-
     if (socket_path) {
         SPDLOG_INFO("Niri detected. Skipping the portal garbage.");
         if (ei_setup_backend_socket(ei_ctx, socket_path) < 0) {
@@ -635,9 +639,7 @@ State::State() {
         }
     } else {
         SPDLOG_INFO("No socket. GNOME mode engaged.");
-
         int fd = xdg_desktop_handshake(session_bus);
-
         if (fd < 0) {
             sd_bus_flush_close_unref(atspi_bus_query);
             sd_bus_flush_close_unref(atspi_bus);
@@ -660,64 +662,7 @@ State::State() {
     atspi_register_eavesdrop(this);
 }
 
-// Move constructor
-State::State(State&& other) noexcept
-    : ei_ctx(other.ei_ctx),
-      pointer_device(other.pointer_device),
-      session_bus(other.session_bus),
-      atspi_bus(other.atspi_bus),
-      atspi_bus_query(other.atspi_bus_query) {
-    // Robbing the dead body of its pointers
-    other.ei_ctx = nullptr;
-    other.pointer_device = nullptr;
-    other.session_bus = nullptr;
-    other.atspi_bus = nullptr;
-    other.atspi_bus_query = nullptr;
-}
-
-// Move assignment operator
-State& State::operator=(State&& other) noexcept {
-    if (this != &other) {
-        // Cleaning up our own mess before taking on your new baggage
-        if (pointer_device) {
-            ei_device_unref(pointer_device);
-            pointer_device = nullptr;
-        }
-        if (ei_ctx) {
-            ei_unref(ei_ctx);
-            ei_ctx = nullptr;
-        }
-        if (session_bus) {
-            sd_bus_unref(session_bus);
-            session_bus = nullptr;
-        }
-        if (atspi_bus) {
-            sd_bus_unref(atspi_bus);
-            atspi_bus = nullptr;
-        }
-        if (atspi_bus_query) {
-            sd_bus_unref(atspi_bus_query);
-            atspi_bus_query = nullptr;
-        }
-
-        // Secure the bag
-        ei_ctx = other.ei_ctx;
-        pointer_device = other.pointer_device;
-        session_bus = other.session_bus;
-        atspi_bus = other.atspi_bus;
-        atspi_bus_query = other.atspi_bus_query;
-
-        // Ghost the original object
-        other.ei_ctx = nullptr;
-        other.pointer_device = nullptr;
-        other.session_bus = nullptr;
-        other.atspi_bus = nullptr;
-        other.atspi_bus_query = nullptr;
-    }
-    return *this;
-}
-
-// Destructor
+// Destructor (The Move semantics have been purged)
 State::~State() {
     if (pointer_device) ei_device_unref(pointer_device);
     if (ei_ctx) ei_unref(ei_ctx);

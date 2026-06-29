@@ -12,7 +12,7 @@ auto TTS::init() -> void {
     SPDLOG_DEBUG("TTS: Attempting to wake the speech dispatcher daemon...");
 
     // Point the global trap to our instance's queue
-    g_tts_queue = &event_queue;
+    g_tts_queue = &event_queue_;
 
     // Open the socket. SPD_MODE_THREADED tells it to spawn its own unhinged
     // pthread.
@@ -37,21 +37,23 @@ auto TTS::init() -> void {
     SPDLOG_INFO("TTS: Connected to speech-dispatcher. Big W.");
 }
 
-auto TTS::speak_raw(const std::string& text, bool tts_enabled,
-                    TTSPriority priority) -> void {
+auto TTS::speak_raw(const std::string& text, TTSPriority priority) -> void {
+    // Look up the live config state at this exact millisecond
+    auto config = config_manager_.get_config();
+    bool tts_enabled = config->tts.getValue(true);
+
     if (!tts_enabled) {
         // The Headless AI Bypass.
         // We ghost libspeechd and instantly fulfill the state machine's
         // emotional needs.
         size_t dummy_id = ++synthetic_msg_counter_;
-
         SPDLOG_DEBUG(
-            "TTS: Muted by config. Firing synthetic instant-completion events "
+            "TTS: Muted by live config. Firing synthetic instant-completion events "
             "for Msg ID: {}",
             dummy_id);
 
-        event_queue.push(TTSStartEvent{dummy_id});
-        event_queue.push(TTSFinishedEvent{dummy_id});
+        event_queue_.push(TTSStartEvent{dummy_id});
+        event_queue_.push(TTSFinishedEvent{dummy_id});
         return;
     }
 
@@ -63,11 +65,12 @@ auto TTS::speak_raw(const std::string& text, bool tts_enabled,
 
     // Apply our stateful parameters before blasting the text to the daemon.
     // We do this every time because other clients might have messed with the
-    // daemon's state.
-    spd_set_language(spd_conn_, language_.c_str());
-    spd_set_voice_rate(spd_conn_, rate_);
-    spd_set_voice_pitch(spd_conn_, pitch_);
-    spd_set_volume(spd_conn_, volume_);
+    // daemon's fragile state.
+    spd_set_language(spd_conn_, config->tts_language.getValue("en").c_str());
+    spd_set_synthesis_voice(spd_conn_, config->tts_voice.getValue("male1").c_str());
+    spd_set_voice_rate(spd_conn_, config->tts_rate.getValue(0));
+    spd_set_voice_pitch(spd_conn_, config->tts_pitch.getValue(0));
+    spd_set_volume(spd_conn_, config->tts_volume.getValue(0));
 
     // Cast our type-safe enum back to their boomer macro integer
     SPDPriority spd_prio = static_cast<SPDPriority>(priority);
@@ -109,3 +112,4 @@ void TTS::on_speech_cancel(size_t msg_id, size_t client_id,
 }
 
 }  // namespace Unchain
+

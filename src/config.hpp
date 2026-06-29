@@ -1,4 +1,5 @@
 #pragma once
+
 #include "oatpp/core/Types.hpp"
 #include "oatpp/core/macro/codegen.hpp"
 #include <cstdlib>
@@ -20,6 +21,13 @@ class Config : public oatpp::DTO {
     DTO_FIELD(Boolean, tts) = true;
     DTO_FIELD(String, http_host) = "127.0.0.1";
     DTO_FIELD(Int32, http_port) = 8123;
+
+    // The newly migrated TTS parameters
+    DTO_FIELD(String, tts_language) = "en";
+    DTO_FIELD(String, tts_voice) = "male1";
+    DTO_FIELD(Int32, tts_rate) = 0;
+    DTO_FIELD(Int32, tts_pitch) = 0;
+    DTO_FIELD(Int32, tts_volume) = 0;
 };
 
 }  // namespace Unchain
@@ -86,12 +94,19 @@ struct ConfigManager {
                 "layer.",
                 key);
             auto new_config = Config::createShared();
+            
             // Deep copy the default config's values manually so we don't share
             // memory references
             new_config->debug = configs_["default"]->debug;
             new_config->tts = configs_["default"]->tts;
             new_config->http_host = configs_["default"]->http_host;
             new_config->http_port = configs_["default"]->http_port;
+            
+            new_config->tts_language = configs_["default"]->tts_language;
+            new_config->tts_voice = configs_["default"]->tts_voice;
+            new_config->tts_rate = configs_["default"]->tts_rate;
+            new_config->tts_pitch = configs_["default"]->tts_pitch;
+            new_config->tts_volume = configs_["default"]->tts_volume;
 
             configs_[key] = new_config;
             it = configs_.find(key);
@@ -105,6 +120,12 @@ struct ConfigManager {
         if (patch->tts) target->tts = patch->tts;
         if (patch->http_host) target->http_host = patch->http_host;
         if (patch->http_port) target->http_port = patch->http_port;
+
+        if (patch->tts_language) target->tts_language = patch->tts_language;
+        if (patch->tts_voice) target->tts_voice = patch->tts_voice;
+        if (patch->tts_rate) target->tts_rate = patch->tts_rate;
+        if (patch->tts_pitch) target->tts_pitch = patch->tts_pitch;
+        if (patch->tts_volume) target->tts_volume = patch->tts_volume;
 
         SPDLOG_DEBUG(
             "ConfigManager: Layered patch successfully applied to profile: "
@@ -144,6 +165,7 @@ struct ConfigManager {
     auto has_config(const config_key_t& key) const -> bool {
         return configs_.find(key) != configs_.end();
     }
+
     auto load_configs_from_disk() -> void {
         // 1. Resolve directory using our shiny new helper
         auto target_dir = get_config_dir();
@@ -192,6 +214,19 @@ struct ConfigManager {
                     if (node["http_port"])
                         config->http_port = node["http_port"].as<int>();
 
+                    if (node["tts_language"])
+                        config->tts_language =
+                            node["tts_language"].as<std::string>().c_str();
+                    if (node["tts_voice"])
+                        config->tts_voice =
+                            node["tts_voice"].as<std::string>().c_str();
+                    if (node["tts_rate"])
+                        config->tts_rate = node["tts_rate"].as<int>();
+                    if (node["tts_pitch"])
+                        config->tts_pitch = node["tts_pitch"].as<int>();
+                    if (node["tts_volume"])
+                        config->tts_volume = node["tts_volume"].as<int>();
+
                     // Overwrite or insert into our internal map
                     add_config(key, config);
                     SPDLOG_DEBUG(
@@ -235,17 +270,25 @@ struct ConfigManager {
         YAML::Emitter out;
 
         // Emitting YAML manually because C++ reflection is still a myth
-        // note: the default values provided here are completely ignored, we
-        // just need to provide something for getValue or the compiler throws a
-        // fit. You could literally provied empty string if you want
         out << YAML::BeginMap;
         out << YAML::Key << "debug" << YAML::Value
             << config->debug.getValue(false);
         out << YAML::Key << "tts" << YAML::Value << config->tts.getValue(true);
         out << YAML::Key << "http_host" << YAML::Value
-            << config->http_host.getValue("127.0.0.1");
+            << config->http_host.getValue("");
         out << YAML::Key << "http_port" << YAML::Value
-            << config->http_port.getValue(8123);
+            << config->http_port.getValue(0);
+
+        out << YAML::Key << "tts_language" << YAML::Value
+            << config->tts_language.getValue("");
+        out << YAML::Key << "tts_voice" << YAML::Value
+            << config->tts_voice.getValue("");
+        out << YAML::Key << "tts_rate" << YAML::Value
+            << config->tts_rate.getValue(0);
+        out << YAML::Key << "tts_pitch" << YAML::Value
+            << config->tts_pitch.getValue(0);
+        out << YAML::Key << "tts_volume" << YAML::Value
+            << config->tts_volume.getValue(0);
         out << YAML::EndMap;
 
         std::filesystem::path file_path = target_dir / (key + ".yaml");

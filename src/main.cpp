@@ -260,7 +260,7 @@ auto main() -> int {
         setup_server(event_queue);
         // This spins up the context, steals the AT-SPI address, and links
         // everything
-        Unchain::State state;
+Unchain::State state(event_queue);		
 
         // Block until GNOME / Niri actually grants us a virtual device
         state.wait_for_device();

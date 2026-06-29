@@ -1,7 +1,9 @@
 #pragma once
-#include "events.hpp"
-#include "tts.hpp"
+
 #include "config.hpp"
+#include "events.hpp"
+#include "queue.hpp"
+#include "tts.hpp"
 #include <array>
 #include <libei.h>
 #include <optional>
@@ -21,7 +23,7 @@ struct AtSpiPath {
 struct State {
     enum class PollIndex : size_t { Libei = 0, SessionBus = 1, AtSpiBus = 2 };
 
-    State();
+    explicit State(Concurrent::Queue<Event>& queue);
     State(const State&) = delete;
     State& operator=(const State&) = delete;
     State(State&& other) noexcept;
@@ -30,13 +32,10 @@ struct State {
 
     auto get_bounding_box(const AtSpiPath& target)
         -> std::optional<BoundingBox>;
-
     auto wait_for_device() -> void;
-
     std::array<struct pollfd, 3> get_poll_fds() const;
 
     // --- The Ring Buffer Implementation ---
-
     // Reads the element currently at the head of the ring
     [[nodiscard]] auto get_current_focus() const -> std::optional<AtSpiPath> {
         if (focus_cache.empty()) {
@@ -57,23 +56,35 @@ struct State {
         }
     }
 
+    // --- System Context Handles ---
     struct ei* ei_ctx = nullptr;
     struct ei_device* pointer_device = nullptr;
     uint32_t ei_sequence_number = 1;
     sd_bus* session_bus = nullptr;
     sd_bus* atspi_bus = nullptr;
     sd_bus* atspi_bus_query = nullptr;
-
+    
+    // --- The Core Subsystems (Order of declaration is order of initialization) ---
+    
+    // 1. The message bus reference
+    Concurrent::Queue<Event>& event_queue_;
+    
+    // 2. The configuration engine
     ConfigManager config_manager;
+    
+    // 3. The speech engine (Depends on 1 and 2 being fully allocated first)
+    TTS tts;
 
 private:
     std::vector<AtSpiPath> focus_cache;
     size_t focus_head = 0;  // Tracks the newest element
 };
 
-// global functions
+// Global injector helpers
 auto inject_pointer_event(Unchain::State& state, int32_t x, int32_t y,
                           const std::string& button, bool is_press) -> void;
 auto inject_pointer_click(Unchain::State& state, int32_t x, int32_t y,
                           const std::string& button) -> void;
+
 }  // namespace Unchain
+
