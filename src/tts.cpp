@@ -3,20 +3,24 @@
 
 namespace Unchain {
 
-// The cursed global state because libspeechd hates modern software architecture.
-// This exists solely so the C-callbacks have a place to dump their events.
+// The cursed global state because libspeechd hates modern software
+// architecture. This exists solely so the C-callbacks have a place to dump
+// their events.
 static Concurrent::Queue<Event>* g_tts_queue = nullptr;
 
 auto TTS::init() -> void {
     SPDLOG_DEBUG("TTS: Attempting to wake the speech dispatcher daemon...");
 
     // Point the global trap to our instance's queue
-    g_tts_queue = &event_queue_;
+    g_tts_queue = &event_queue;
 
-    // Open the socket. SPD_MODE_THREADED tells it to spawn its own unhinged pthread.
+    // Open the socket. SPD_MODE_THREADED tells it to spawn its own unhinged
+    // pthread.
     spd_conn_ = spd_open("unchain", "main", nullptr, SPD_MODE_THREADED);
     if (!spd_conn_) {
-        SPDLOG_ERROR("TTS: Failed to connect to speech-dispatcher. The silence is deafening.");
+        SPDLOG_ERROR(
+            "TTS: Failed to connect to speech-dispatcher. The silence is "
+            "deafening.");
         return;
     }
 
@@ -33,14 +37,33 @@ auto TTS::init() -> void {
     SPDLOG_INFO("TTS: Connected to speech-dispatcher. Big W.");
 }
 
-auto TTS::speak_raw(const std::string& text, TTSPriority priority) -> void {
+auto TTS::speak_raw(const std::string& text, bool tts_enabled,
+                    TTSPriority priority) -> void {
+    if (!tts_enabled) {
+        // The Headless AI Bypass.
+        // We ghost libspeechd and instantly fulfill the state machine's
+        // emotional needs.
+        size_t dummy_id = ++synthetic_msg_counter_;
+
+        SPDLOG_DEBUG(
+            "TTS: Muted by config. Firing synthetic instant-completion events "
+            "for Msg ID: {}",
+            dummy_id);
+
+        event_queue.push(TTSStartEvent{dummy_id});
+        event_queue.push(TTSFinishedEvent{dummy_id});
+        return;
+    }
+
     if (!spd_conn_) {
-        SPDLOG_WARN("TTS: Tried to speak, but the connection is dead. Relatable.");
+        SPDLOG_WARN(
+            "TTS: Tried to speak, but the connection is dead. Relatable.");
         return;
     }
 
     // Apply our stateful parameters before blasting the text to the daemon.
-    // We do this every time because other clients might have messed with the daemon's state.
+    // We do this every time because other clients might have messed with the
+    // daemon's state.
     spd_set_language(spd_conn_, language_.c_str());
     spd_set_voice_rate(spd_conn_, rate_);
     spd_set_voice_pitch(spd_conn_, pitch_);
@@ -48,36 +71,41 @@ auto TTS::speak_raw(const std::string& text, TTSPriority priority) -> void {
 
     // Cast our type-safe enum back to their boomer macro integer
     SPDPriority spd_prio = static_cast<SPDPriority>(priority);
-    
+
     // Fire and forget
     int msg_id = spd_say(spd_conn_, spd_prio, text.c_str());
 
     if (msg_id == -1) {
         SPDLOG_ERROR("TTS: Daemon rejected our speech payload. Tragic.");
     } else {
-        SPDLOG_DEBUG("TTS: Shoved '{}' into the daemon queue. Msg ID: {}", text, msg_id);
+        SPDLOG_DEBUG("TTS: Shoved '{}' into the daemon queue. Msg ID: {}", text,
+                     msg_id);
     }
 }
 
 // --- THE STATIC CALLBACK CATCHERS ---
-// These run on the detached libspeechd background thread. Do NOT do heavy lifting here.
+// These run on the detached libspeechd background thread. Do NOT do heavy
+// lifting here.
 
-void TTS::on_speech_begin(size_t msg_id, size_t client_id, SPDNotificationType type) {
+void TTS::on_speech_begin(size_t msg_id, size_t client_id,
+                          SPDNotificationType type) {
     if (g_tts_queue) {
         g_tts_queue->push(TTSStartEvent{msg_id});
     }
 }
 
-void TTS::on_speech_end(size_t msg_id, size_t client_id, SPDNotificationType type) {
+void TTS::on_speech_end(size_t msg_id, size_t client_id,
+                        SPDNotificationType type) {
     if (g_tts_queue) {
         g_tts_queue->push(TTSFinishedEvent{msg_id});
     }
 }
 
-void TTS::on_speech_cancel(size_t msg_id, size_t client_id, SPDNotificationType type) {
+void TTS::on_speech_cancel(size_t msg_id, size_t client_id,
+                           SPDNotificationType type) {
     if (g_tts_queue) {
         g_tts_queue->push(TTSCancelEvent{msg_id});
     }
 }
 
-} // namespace Unchain
+}  // namespace Unchain

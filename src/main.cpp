@@ -127,7 +127,7 @@ auto setup_server(Concurrent::Queue<Unchain::Event>& event_queue) -> void {
 }
 
 auto event_dispatch(Unchain::State& state, Unchain::Event& event) -> void {
-	using namespace Unchain;
+    using namespace Unchain;
     // std::visit is just a switch statement for variants.
     std::visit(
         event_overload{
@@ -225,6 +225,27 @@ auto event_dispatch(Unchain::State& state, Unchain::Event& event) -> void {
                         "all configs to disk.");
                     state.config_manager.save_all_configs_to_disk();
                 }
+            },
+            [&state](const Unchain::TTSStartEvent& e) {
+                SPDLOG_DEBUG(
+                    "Event received: TTSStartEvent. The void has started "
+                    "speaking. Msg ID: {}",
+                    e.msg_id);
+                // TODO: State machine tracking goes here eventually
+            },
+            [&state](const Unchain::TTSFinishedEvent& e) {
+                SPDLOG_DEBUG(
+                    "Event received: TTSFinishedEvent. The void is silent once "
+                    "more. Msg ID: {}",
+                    e.msg_id);
+                // TODO: Trigger the next paragraph if we are in "Read All" mode
+            },
+            [&state](const Unchain::TTSCancelEvent& e) {
+                SPDLOG_DEBUG(
+                    "Event received: TTSCancelEvent. We violently shushed the "
+                    "daemon. Msg ID: {}",
+                    e.msg_id);
+                // TODO: Clean up whatever buffer was interrupted
             }},
         event);
 }

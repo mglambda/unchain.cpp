@@ -36,6 +36,16 @@ pkg_check_modules(EI REQUIRED IMPORTED_TARGET libei-1.0)
 pkg_check_modules(SYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
 find_package(spdlog REQUIRED)
 
+
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SPEECHD REQUIRED speech-dispatcher)
+
+
+
+
+
+
+
 # --- Executable Setup ---
 file(GLOB_RECURSE SOURCES "src/*.cpp")
 add_executable(${PROJECT_NAME} ${SOURCES})
@@ -44,6 +54,7 @@ add_executable(${PROJECT_NAME} ${SOURCES})
 target_include_directories(${PROJECT_NAME} PRIVATE 
     src 
     ${oatpp_SOURCE_DIR}/src
+    ${SPEECHD_INCLUDE_DIRS}    
 )
 
 # Fetching yaml-cpp because looking at JSON files apparently ruins your vibe
@@ -63,6 +74,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     spdlog::spdlog
     oatpp
     yaml-cpp::yaml-cpp
+${SPEECHD_LIBRARIES}    
 )
 
 # Hardening fix AND Debug Logging
