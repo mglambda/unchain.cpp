@@ -23,11 +23,8 @@ struct AtSpiIntel {
 
 // -----------------------------------------------------------------------------
 // The AT-SPI Enum Dictionary 
-// (Curated so your LLM doesn't have to guess the GNOME spec)
 // -----------------------------------------------------------------------------
 
-// The absolute nightmare that is the AT-SPI2 Role Enum.
-// Mapped to exact int32_t values so the DBus bitmasking math actually works.
 enum class AtSpiRole : int32_t {
     Invalid = 0,
     Application = 1,
@@ -65,64 +62,82 @@ enum class AtSpiRole : int32_t {
     DocumentWeb = 84
 };
 
-// How strictly we want the DBus to match our rules
-enum class AtSpiMatchType : int32_t {
+// States define the current condition of a node (e.g., is it clickable right now?)
+enum class AtSpiState : int32_t {
     Invalid = 0,
-    MatchAll = 1,
-    MatchAny = 2,
-    MatchNone = 3,
-    MatchEmpty = 4 // Use this to tell the DBus "I don't care about this field"
+    Active = 1,
+    Armed = 2,
+    Busy = 3,
+    Checked = 4,
+    Defunct = 5,
+    Editable = 6,
+    Enabled = 7,
+    Expandable = 8,
+    Expanded = 9,
+    Focusable = 10,
+    Focused = 11,
+    HasTooltip = 12,
+    Horizontal = 13,
+    Iconified = 14,
+    Modal = 15,
+    MultiLine = 16,
+    Multiselectable = 17,
+    Opaque = 18,
+    Pressed = 19,
+    Resizable = 20,
+    Selectable = 21,
+    Selected = 22,
+    Sensitive = 23,
+    Showing = 24,
+    SingleLine = 25,
+    Stale = 26,
+    Transient = 27,
+    Vertical = 28,
+    Visible = 29
 };
 
-// How the DBus should traverse the tree to find our match
-enum class AtSpiSortOrder : uint32_t {
-    Invalid = 0,
-    Canonical = 1,        // The standard DOM top-to-bottom reading order
-    Flow = 2,
-    Tab = 3,
-    ReverseCanonical = 4, // Use for Shift+Nav (going backwards)
-    ReverseFlow = 5,
-    ReverseTab = 6
+// Interfaces define what a node can actually *do*. 
+// DBus expects strings, but enums protect you from your own typos.
+enum class AtSpiInterface {
+    Action,         // Things you can click/activate
+    Component,      // Things that have visual geometry (X/Y coordinates)
+    Document,       // Root containers
+    EditableText,   // Input fields
+    Image,          // Pictures
+    Selection,      // List boxes
+    Table,          // Data grids
+    Text,           // Things that contain readable strings
+    Value           // Sliders, progress bars
 };
 
 // -----------------------------------------------------------------------------
-// The High-Level Abstractions
+// The God Object: MatchRule Builder
 // -----------------------------------------------------------------------------
 
-// A deeply civilized struct that hides the (aiia{ss}iaiiasib) DBus signature.
-// Your LLM agent only needs to fill this out, and the C++ engine does the rest.
 struct AtSpiMatch {
     std::optional<AtSpiRole> role = std::nullopt;
+    std::optional<AtSpiState> state = std::nullopt;
+    std::optional<AtSpiInterface> interface = std::nullopt;
     
-    // Future proofing: If you ever want to search for specific HTML classes or states
-     std::optional<std::string> attribute_key = std::nullopt;
-     std::optional<std::string> attribute_value = std::nullopt;
+    // HTML attributes or ARIA tags
+    std::optional<std::string> attribute_key = std::nullopt;
+    std::optional<std::string> attribute_value = std::nullopt;
 
     bool invert_search = false; // Set to true to search backwards
 };
 
 // -----------------------------------------------------------------------------
-// Global Interrogation APIs
+// Global APIs
 // -----------------------------------------------------------------------------
 
-// Grabs the Name, Role string, and Description of a target
 auto atspi_interrogate_target(sd_bus* bus, const AtSpiPath& target) -> AtSpiIntel;
-
-// Climbs the existential tree until it finds a web document root
 auto atspi_find_document_root(sd_bus* bus, AtSpiPath current_node) -> std::optional<AtSpiPath>;
 
-// -----------------------------------------------------------------------------
-// Global Navigation APIs (The LLM Toolkit)
-// -----------------------------------------------------------------------------
-
-// Executes a Collection query to find the VERY NEXT element matching the rule
 auto atspi_find_next(sd_bus* bus, 
                      const AtSpiPath& root_document, 
                      const AtSpiPath& current_focus, 
                      const AtSpiMatch& rule) -> std::optional<AtSpiPath>;
 
-// Executes a Collection query to find ALL elements matching the rule in the document
-// (Useful if your AI agent wants to scrape all links on a page instantly)
 auto atspi_find_all(sd_bus* bus, 
                     const AtSpiPath& root_document, 
                     const AtSpiMatch& rule) -> std::vector<AtSpiPath>;
