@@ -62,3 +62,4 @@ Single asterisk (org-mode) headings indicate canban columns (except this 'about 
 * done
 Log Rotation / Telemetry Janitor (auto-wipe /tmp JSON so we don't cook the SSD)
 Fix telemetry config option being ignored
+Fix config manager interface (adding runtime config)

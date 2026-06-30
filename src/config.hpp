@@ -15,6 +15,7 @@
 
 namespace Unchain {
 
+// The filthy web/disk boundary object
 class Config : public oatpp::DTO {
     DTO_INIT(Config, DTO)
 
@@ -23,15 +24,29 @@ class Config : public oatpp::DTO {
     DTO_FIELD(String, http_host) = "127.0.0.1";
     DTO_FIELD(Int32, http_port) = 8123;
     
-    // The newly migrated TTS parameters
     DTO_FIELD(String, tts_language) = "en";
     DTO_FIELD(String, tts_voice) = "male1";
     DTO_FIELD(Int32, tts_rate) = 0;
     DTO_FIELD(Int32, tts_pitch) = 0;
     DTO_FIELD(Int32, tts_volume) = 0;
 
-    // The SSD death-prevention toggle
     DTO_FIELD(Boolean, telemetry_enabled) = false;
+};
+
+// The pure, untainted domain object for the rest of your app
+struct RuntimeConfig {
+    bool debug = false;
+    bool tts = true;
+    std::string http_host = "127.0.0.1";
+    int32_t http_port = 8123;
+    
+    std::string tts_language = "en";
+    std::string tts_voice = "male1";
+    int32_t tts_rate = 0;
+    int32_t tts_pitch = 0;
+    int32_t tts_volume = 0;
+
+    bool telemetry_enabled = false;
 };
 
 using config_key_t = std::string;
@@ -42,13 +57,11 @@ struct ConfigManager {
             "ConfigManager: Initializing system. Spinning up the baseline "
             "default void.");
 
-        // 1. Seed the default state so we don't instantly segfault
         auto default_config = Config::createShared();
         configs_["default"] = default_config;
         active_config_ = default_config;
         active_key_ = "default";
 
-        // 2. The Virgin Init Check
         auto target_dir = get_config_dir();
         if (!std::filesystem::exists(target_dir)) {
             SPDLOG_INFO(
@@ -56,12 +69,34 @@ struct ConfigManager {
                 "this territory.");
             save_all_configs_to_disk();
         } else {
-            // 3. The disk is already tainted. Read what's on it.
             load_configs_from_disk();
         }
     }
 
-    auto get_config() const -> oatpp::Object<Config> { return active_config_; }
+    // THE GLOW UP: Returns a pure struct. The ONLY place getValue() exists.
+    auto get_config() const -> RuntimeConfig {
+        RuntimeConfig rc;
+        if (!active_config_) return rc; // Paranoia check so we don't crash
+
+        rc.debug = active_config_->debug.getValue(false);
+        rc.tts = active_config_->tts.getValue(true);
+        rc.http_host = active_config_->http_host.getValue("127.0.0.1");
+        rc.http_port = active_config_->http_port.getValue(8123);
+        
+        rc.tts_language = active_config_->tts_language.getValue("en");
+        rc.tts_voice = active_config_->tts_voice.getValue("male1");
+        rc.tts_rate = active_config_->tts_rate.getValue(0);
+        rc.tts_pitch = active_config_->tts_pitch.getValue(0);
+        rc.tts_volume = active_config_->tts_volume.getValue(0);
+        
+        rc.telemetry_enabled = active_config_->telemetry_enabled.getValue(false);
+
+        return rc;
+    }
+
+    // If your HTTP API needs the raw Oat++ object to serialize back to JSON
+    // you can use this, but DO NOT use it in your screenreader logic.
+    auto get_raw_dto() const -> oatpp::Object<Config> { return active_config_; }
 
     auto add_config(const config_key_t& key, oatpp::Object<Config> config)
         -> void {
@@ -86,7 +121,6 @@ struct ConfigManager {
                 key);
             auto new_config = Config::createShared();
             
-            // Deep copy the default config's values manually
             new_config->debug = configs_["default"]->debug;
             new_config->tts = configs_["default"]->tts;
             new_config->http_host = configs_["default"]->http_host;
@@ -312,3 +346,4 @@ private:
 };
 
 }  // namespace Unchain
+

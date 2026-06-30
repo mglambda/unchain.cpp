@@ -568,7 +568,7 @@ State::State(Concurrent::Queue<Event>& queue)
 auto telemetry = spdlog::get("speech");
 if (telemetry) {
 
-    if (config_manager.get_config()->telemetry_enabled.getValue(false)) {
+    if (config_manager.get_config().telemetry_enabled) {
         // Let the void listen
         telemetry->set_level(spdlog::level::info);
         SPDLOG_DEBUG("Telemetry pipeline online. SSD lifespan is now decaying.");

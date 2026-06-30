@@ -40,7 +40,7 @@ auto TTS::init() -> void {
 auto TTS::speak_raw(const std::string& text, TTSPriority priority) -> void {
     // Look up the live config state at this exact millisecond
     auto config = config_manager_.get_config();
-    bool tts_enabled = config->tts.getValue(true);
+    bool tts_enabled = config.tts;
 
     if (!tts_enabled) {
         // The Headless AI Bypass.
@@ -66,11 +66,11 @@ auto TTS::speak_raw(const std::string& text, TTSPriority priority) -> void {
     // Apply our stateful parameters before blasting the text to the daemon.
     // We do this every time because other clients might have messed with the
     // daemon's fragile state.
-    spd_set_language(spd_conn_, config->tts_language.getValue("en").c_str());
-    spd_set_synthesis_voice(spd_conn_, config->tts_voice.getValue("male1").c_str());
-    spd_set_voice_rate(spd_conn_, config->tts_rate.getValue(0));
-    spd_set_voice_pitch(spd_conn_, config->tts_pitch.getValue(0));
-    spd_set_volume(spd_conn_, config->tts_volume.getValue(0));
+    spd_set_language(spd_conn_, config.tts_language.c_str());
+    spd_set_synthesis_voice(spd_conn_, config.tts_voice.c_str());
+    spd_set_voice_rate(spd_conn_, config.tts_rate);
+    spd_set_voice_pitch(spd_conn_, config.tts_pitch);
+    spd_set_volume(spd_conn_, config.tts_volume);
 
     // Cast our type-safe enum back to their boomer macro integer
     SPDPriority spd_prio = static_cast<SPDPriority>(priority);
