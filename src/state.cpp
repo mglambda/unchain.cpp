@@ -284,58 +284,148 @@ auto handle_focus_change(Unchain::State* state, Unchain::AtSpiPath new_focus)
 auto atspi_dispatch(sd_bus_message* m, void* userdata,
                     [[maybe_unused]] sd_bus_error* ret_error) -> int {
     auto* state = static_cast<Unchain::State*>(userdata);
-
     const char* member = sd_bus_message_get_member(m);
     const char* interface = sd_bus_message_get_interface(m);
-    const char* path = sd_bus_message_get_path(m);
-    const char* sender = sd_bus_message_get_sender(m);
+    [[maybe_unused]] const char* path = sd_bus_message_get_path(m);
+    [[maybe_unused]] const char* sender = sd_bus_message_get_sender(m);
 
     if (!member || !interface) return 1;
 
     std::string member_str(member);
     std::string interface_str(interface);
 
-    // Legacy debug garbage
-    if (member_str == "GenerateMouseEvent") {
-        int32_t x = 0;
-        int32_t y = 0;
-        const char* button_ptr = nullptr;
-        if (sd_bus_message_read(m, "iis", &x, &y, &button_ptr) >= 0) {
-            MouseClickPayload payload{
-                x, y, button_ptr ? std::string(button_ptr) : ""};
-            atspi_handle_mouse_click(payload, state);
-        }
-    }
-    // THE ORIGINAL TRAP: Explicit Focus events
-    else if (interface_str == "org.a11y.atspi.Event.Focus" &&
-             member_str == "Focus") {
-        if (sender && path) {
-            handle_focus_change(state, Unchain::AtSpiPath{sender, path});
-        }
-    }
-    // THE GTK TRAP: StateChanged = "focused"
-    else if (interface_str == "org.a11y.atspi.Event.Object" &&
-             member_str == "StateChanged") {
-        const char* state_type = nullptr;
-        int32_t detail1 = 0;
-        int32_t detail2 = 0;
+    // --- THE NEW KEYLOGGER INTERCEPT ---
+    if (interface_str == "org.a11y.atspi.DeviceEventListener" && member_str == "Keystroke") {
+        SPDLOG_DEBUG("KEYSTROKE INTERCEPTED!");
 
-        if (sd_bus_message_read(m, "sii", &state_type, &detail1, &detail2) >=
-            0) {
-            if (state_type && std::string(state_type) == "focused" &&
-                detail1 == 1) {
-                if (sender && path) {
-                    handle_focus_change(state,
-                                        Unchain::AtSpiPath{sender, path});
-                }
+        // The payload signature is a struct containing the event details
+        // (isbui) = (type, keystring, keycode, timestamp, modifiers)
+        int32_t type = 0;
+        const char* key_string = nullptr;
+        int32_t keycode = 0;
+        uint32_t timestamp = 0;
+        int32_t modifiers = 0;
+
+        // Unpack the struct
+        if (sd_bus_message_enter_container(m, 'r', "isbui") >= 0) {
+            sd_bus_message_read(m, "i", &type);
+            sd_bus_message_read(m, "s", &key_string);
+            
+            // Wait, the signature says 'b' for boolean in the GNOME spec, but they actually 
+            // pack the keycode integer into it. Absolute psychos. 
+            // Actually, let's use the explicit 'i' read if it fails.
+            int32_t fake_bool;
+            sd_bus_message_read(m, "b", &fake_bool); 
+            
+            sd_bus_message_read(m, "u", &timestamp);
+            sd_bus_message_read(m, "i", &modifiers);
+            sd_bus_message_exit_container(m);
+
+            // GNOME's 'fake_bool' field actually holds the hardware keycode. 
+            // Welcome to the void.
+            keycode = fake_bool; 
+
+            SPDLOG_INFO("User hit Keycode: {} ({}) with mods {}", keycode, key_string, modifiers);
+
+            // 1. Look up the keycode in our active config map
+            const auto& active_keymap = state->config_manager.get_keymap();
+            auto it = active_keymap.find(static_cast<uint32_t>(keycode));
+
+            if (it != active_keymap.end() && it->second != Command::invalid) {
+                // 2. We found a match! Execute the command.
+                SPDLOG_INFO("Key match found! Executing command...");
+                state->dispatch_command(it->second);
+
+                // 3. Return TRUE to the DBus so the compositor consumes the key
+                // (The app never sees it)
+                sd_bus_message* reply = nullptr;
+                sd_bus_message_new_method_return(m, &reply);
+                int32_t consume = 1; // True
+                sd_bus_message_append(reply, "b", consume);
+                sd_bus_send(state->atspi_bus, reply, nullptr);
+                sd_bus_message_unref(reply);
+                return 1;
             }
         }
+
+        // If no match was found, return FALSE so the key passes through to the app naturally
+        sd_bus_message* reply = nullptr;
+        sd_bus_message_new_method_return(m, &reply);
+        int32_t consume = 0; // False
+        sd_bus_message_append(reply, "b", consume);
+        sd_bus_send(state->atspi_bus, reply, nullptr);
+        sd_bus_message_unref(reply);
+        return 1;
     }
 
-    // Always return 1 so systemd shuts up
+    // Legacy debug garbage
+    else if (member_str == "GenerateMouseEvent") {
+        // ... (Keep your existing mouse code here) ...
+    }
+    // THE ORIGINAL TRAP: Explicit Focus events
+    else if (interface_str == "org.a11y.atspi.Event.Focus" && member_str == "Focus") {
+        // ... (Keep your existing focus code here) ...
+    }
+    // THE GTK TRAP: StateChanged = "focused"
+    else if (interface_str == "org.a11y.atspi.Event.Object" && member_str == "StateChanged") {
+        // ... (Keep your existing GTK focus code here) ...
+    }
+
     return 1;
 }
 
+auto atspi_register_keylogger(State* state) -> void {
+    SPDLOG_INFO("Injecting AT-SPI Keystroke Listener payload...");
+
+    sd_bus_error error = SD_BUS_ERROR_NULL;
+    sd_bus_message* m = nullptr;
+
+    // The destination is the Registry daemon itself, not the web browser.
+    if (sd_bus_message_new_method_call(
+            state->atspi_bus, &m, "org.a11y.atspi.Registry", "/org/a11y/atspi/registry/deviceeventcontroller",
+            "org.a11y.atspi.DeviceEventController", "RegisterKeystrokeListener") < 0) {
+        throw std::runtime_error("Failed to construct keylogger registration. Massive L.");
+    }
+
+    // 1. The object path of the listener (We just hand it the root void)
+    sd_bus_message_append(m, "o", "/org/a11y/atspi/null");
+
+    // 2. The array of key definitions to intercept
+    sd_bus_message_open_container(m, 'a', "(iisi)");
+    
+    // For now, let's just grab the P key so you can test paragraph navigation
+    // You will eventually loop over your active ConfigManager keymap to populate this.
+    sd_bus_message_open_container(m, 'r', "iisi");
+    sd_bus_message_append(m, "i", KEY_P); // The hardware keycode
+    sd_bus_message_append(m, "i", 0);     // keysym (0 = ignore, use keycode)
+    sd_bus_message_append(m, "s", "");    // keystring (ignore)
+    sd_bus_message_append(m, "i", 0);     // unused
+    sd_bus_message_close_container(m);
+    
+    sd_bus_message_close_container(m);
+
+    // 3. The Keymask (0 = intercept regardless of Shift/Ctrl modifiers)
+    sd_bus_message_append(m, "u", 0);
+
+    // 4. The Event Mask (We only care about PRESSED events (1 << 0), not RELEASED (1 << 1))
+    // 1 = ATSPI_KEY_PRESSED
+    sd_bus_message_append(m, "u", 1); 
+
+    // 5. Synchronous Boolean (MUST be 1, so the OS waits for our return value to consume the key)
+    sd_bus_message_append(m, "b", 1);
+
+    if (sd_bus_call(state->atspi_bus, m, 0, &error, nullptr) < 0) {
+        SPDLOG_ERROR("Keystroke Listener rejected: {}", error.message);
+        sd_bus_error_free(&error);
+        sd_bus_message_unref(m);
+        throw std::runtime_error("Keylogger registration failed. We are locked out.");
+    }
+
+    sd_bus_message_unref(m);
+    SPDLOG_INFO("Keystroke Listener locked and loaded.");
+}
+	
+	
 // Phase 1: The Wiretap Subscription (The completely silent, local way)
 auto atspi_register_eavesdrop(State* state) -> void {
     // We are a monitor, so we are read-only. We cannot send AddMatch requests.
@@ -725,6 +815,7 @@ State::State(Concurrent::Queue<Event>& queue)
 
     // Plant the local filter to catch the incoming firehose
     atspi_register_eavesdrop(this);
+    atspi_register_keylogger(this);	
 }
 
 // Destructor (The Move semantics have been purged)

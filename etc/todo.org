@@ -1,8 +1,8 @@
 * work-in-progress (WIP, limit 5)
-Add std::unordered_map<std::string, std::string> keybindings to config.hpp DTO and YAML parser
 Connect to org.a11y.atspi.DeviceEventController and call RegisterKeystrokeListener synchronously
 Implement the DBus callback logic to match keycodes against active app config and execute commands
-
+Add saving / loading funcionality for keymaps to configmanager
+Add update keymap endpoint to server.
 * todo
 ** general
 Add reactive config state updates with callbacks
@@ -66,3 +66,4 @@ Fix telemetry config option being ignored
 Fix config manager interface (adding runtime config)
 Figure out how to override key inputs (e.g. hitting p in firefox navigates to next paragraph)
 Define UnchainCommand string identifiers and build the CommandRegistry map in state.cpp
+Add std::unordered_map<std::string, std::string> keybindings to config.hpp DTO and YAML parser
