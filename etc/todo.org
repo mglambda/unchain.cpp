@@ -1,0 +1,61 @@
+* work-in-progress (WIP, limit 5)
+Log Rotation / Telemetry Janitor (auto-wipe /tmp JSON so we don't cook the SSD)
+
+* todo
+** general
+Generate http api documentation
+Refactor useless legacy code out of state.cpp
+Test on niri
+
+** screenreader
+Improve focus management (the eternal quest)
+Add structured navigation in browsers
+Fix speaking rate not reacting to config setting (requires investigation, this might be due to orca)
+Fix initialization logic to initialize screenreader before the pathetic remote desktop popup comes so people can actually click on "Share" with screenreader support.
+Add focus / browse mode
+AT-SPI Watchdog / CPR mechanism (detect dbus crash and aggressive restart)
+
+** braille
+Figure out braille support
+
+** atspi
+Figure out how to override key inputs (e.g. hitting p in firefox navigates to next paragraph)
+Implement an Evdev Keylogger Fallback (because Wayland will inevitably betray us)
+
+** wayland tragedy
+Get absolute window coordinates on niri via niri msg
+Make javascript gnome plugin to rip absolute window coordinates from mutter and start our villain arc
+Adjust click simulation to use absolute window coordinates when available
+
+** HTTP API
+More simulation endpoints (clicks, drags, keyboard input)
+Interrogation endpoints (get a screenshot or video feed).
+Status endpoint (give information about unchain itself)
+consider TTs speak endpoint (question is why -> speech-dispatcher already offers this)
+
+** Web UI
+Add a static webpage (figure out how to do this in oatpp)
+Basic localhost http UI so user's can edit their config.
+allow selecting of voice / language for TTS (will need to interrogate speech-dispatcher)
+
+** AI integration
+Figure out how to integrate AI (llama.cpp lib or http requests to cloud/local server).
+Add on-demand AI support for screenreader (simple 'describe this screenshot' functionality)
+Add ability for AI to click buttons that the user can't see / click
+The Cyber-Peasant Sandbox (restrict AI permissions before it rm -rf's the OS)
+
+** cyberpunk electric dreams (live C++ AI code generation)
+Figure out the linking
+Figure out live code generation (call compiler or include clang in binary)
+Have AI use computer via screenreader only
+Develop metrics for assessing computer use effectiveness
+Have AI investigate atspi telemetry and generate code that improves screenreader use
+Integrate computer use and code generation into a self-improving AI workflow
+Attain world domination
+
+* about this file
+Todo list that's structured like a Canban board.
+One line is one todo-item.
+Single asterisk (org-mode) headings indicate canban columns (except this 'about this file' heading). These are WIP, Todo, and Done. - WIP: Contains items currently being worked on. Work may include research for vague items, that generate more items for the todo list. - todo: Contains items that may be worked on in the future. These can be very specific, or vague and general. To be worked on, an item moves from this list into the WIP list. This list also contains 2 asterisk sub-headings to structure it. A single todo item is still a plaintext line, though. - done: Contains todo items that have been finished. Also known as "brag list". Somewhat pointless but can be useful to get an overview of the projects history.
+
+* done
