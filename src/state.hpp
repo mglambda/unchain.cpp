@@ -1,5 +1,6 @@
 #pragma once
 
+#include "atspi.hpp"
 #include "config.hpp"
 #include "events.hpp"
 #include "queue.hpp"
@@ -15,10 +16,6 @@
 
 namespace Unchain {
 
-struct AtSpiPath {
-    std::string bus_name;
-    std::string object_path;
-};
 
 struct FocusCacheItem {
     AtSpiPath path;
