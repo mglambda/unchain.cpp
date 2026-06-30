@@ -372,58 +372,59 @@ auto atspi_keylogger_dispatch(sd_bus_message* m, void* userdata,
     }
     return 0;
 }
-
 auto atspi_register_keylogger(State* state) -> void {
-    SPDLOG_INFO(
-        "Injecting AT-SPI Keystroke Listener payload (for real this time)...");
+    SPDLOG_INFO("Injecting AT-SPI Keystroke Listener payload (with the correct GNOME signature)...");
 
     sd_bus_error error = SD_BUS_ERROR_NULL;
     sd_bus_message* m = nullptr;
 
-    // 1. MUST use the 2-way query bus, not the lobotomized monitor bus
+    // 1. MUST use the 2-way query bus
     if (sd_bus_message_new_method_call(
-            state->atspi_bus_query, &m, "org.a11y.atspi.Registry",
-            "/org/a11y/atspi/registry/deviceeventcontroller",
-            "org.a11y.atspi.DeviceEventController",
-            "RegisterKeystrokeListener") < 0) {
-        throw std::runtime_error(
-            "Failed to construct keylogger registration. Massive L.");
+            state->atspi_bus_query, &m, "org.a11y.atspi.Registry", "/org/a11y/atspi/registry/deviceeventcontroller",
+            "org.a11y.atspi.DeviceEventController", "RegisterKeystrokeListener") < 0) {
+        throw std::runtime_error("Failed to construct keylogger registration. Massive L.");
     }
 
-    // 2. We give it a real object path so GNOME knows where to aim the RPC call
+    // 2. The Listener Object Path (o)
     sd_bus_message_append(m, "o", "/org/unchain/Keylogger");
 
-    // 3. The array of key definitions to intercept
+    // 3. The Keys Array a(iisi)
     sd_bus_message_open_container(m, 'a', "(iisi)");
     sd_bus_message_open_container(m, 'r', "iisi");
-    sd_bus_message_append(m, "i", KEY_P);  // Just intercepting 'P' for testing
+    sd_bus_message_append(m, "i", static_cast<int32_t>(KEY_P)); 
     sd_bus_message_append(m, "i", 0);
     sd_bus_message_append(m, "s", "");
     sd_bus_message_append(m, "i", 0);
     sd_bus_message_close_container(m);
     sd_bus_message_close_container(m);
 
-    // 4. The behavior masks
-    sd_bus_message_append(m, "u", 0);  // Keymask (ignore modifiers)
-    sd_bus_message_append(m, "u", 1);  // Event mask (1 = ATSPI_KEY_PRESSED)
-    sd_bus_message_append(m, "b", 1);  // Synchronous (Wait for our response)
+    // 4. Keymask (u) - 0 means ignore modifiers
+    sd_bus_message_append(m, "u", 0u); 
+    
+    // 5. Eventmask (u) - 1 = ATSPI_KEY_PRESSED
+    sd_bus_message_append(m, "u", 1u); 
+
+    // 6. The Mode Struct (bbb) -> (synchronous, preemptive, global)
+    // This is what caused the rejection. GNOME requires a struct of 3 booleans.
+    sd_bus_message_open_container(m, 'r', "bbb");
+    sd_bus_message_append(m, "b", 1); // Synchronous (OS waits for us to reply)
+    sd_bus_message_append(m, "b", 1); // Preemptive (We are allowed to consume the key)
+    sd_bus_message_append(m, "b", 0); // Global (Leave at 0. Global X11 grabs fail on Wayland)
+    sd_bus_message_close_container(m);
 
     if (sd_bus_call(state->atspi_bus_query, m, 0, &error, nullptr) < 0) {
         SPDLOG_ERROR("Keystroke Listener rejected: {}", error.message);
         sd_bus_error_free(&error);
         sd_bus_message_unref(m);
-        throw std::runtime_error(
-            "Keylogger registration failed. We are locked out.");
+        throw std::runtime_error("Keylogger registration failed. The void wins.");
     }
 
     sd_bus_message_unref(m);
-
-    // 5. Plant the callback on the QUERY bus to intercept the incoming method
-    // calls
-    sd_bus_add_filter(state->atspi_bus_query, nullptr, atspi_keylogger_dispatch,
-                      state);
-
-    SPDLOG_INFO("Keystroke Listener locked and loaded on the query bus.");
+    
+    // 7. Plant the callback on the QUERY bus to catch the RPC calls
+    sd_bus_add_filter(state->atspi_bus_query, nullptr, atspi_keylogger_dispatch, state);
+    
+    SPDLOG_INFO("Keystroke Listener locked and loaded on the query bus. We are in.");
 }
 
 // Phase 1: The Wiretap Subscription (The completely silent, local way)
