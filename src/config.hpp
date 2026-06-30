@@ -32,7 +32,7 @@ class ConfigDTO : public oatpp::DTO {
     DTO_FIELD(Boolean, telemetry_enabled);
 };
 
-} // namespace Unchain - closed here for the OATPP macro
+}  // namespace Unchain
 
 #include OATPP_CODEGEN_END(DTO)
 
@@ -95,8 +95,7 @@ struct ConfigManager {
     }
 
     // Returns the keymap for the currently active application context
-    auto get_active_keymap() const
-        -> const std::unordered_map<uint32_t, Command>& {
+    auto get_keymap() const -> const std::unordered_map<uint32_t, Command>& {
         auto it = keymaps_.find(active_key_);
         if (it != keymaps_.end()) {
             return it->second;
