@@ -1,5 +1,5 @@
 #pragma once
-
+#include "commands.hpp"
 #include "atspi.hpp"
 #include "config.hpp"
 #include "events.hpp"
@@ -15,7 +15,6 @@
 #include <vector>
 
 namespace Unchain {
-
 
 struct FocusCacheItem {
     AtSpiPath path;
@@ -47,6 +46,8 @@ struct State {
     auto update_focus(AtSpiPath new_focus) -> void;
     [[nodiscard]]
     auto is_recently_focused(const std::string& path) const -> bool;
+
+    auto dispatch_command(Command cmd) -> void;
 
     // --- System Context Handles ---
     struct ei* ei_ctx = nullptr;

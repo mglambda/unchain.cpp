@@ -1,5 +1,9 @@
 * work-in-progress (WIP, limit 5)
-
+Figure out how to override key inputs (e.g. hitting p in firefox navigates to next paragraph)
+Define UnchainCommand string identifiers and build the CommandRegistry map in state.cpp
+Add std::unordered_map<std::string, std::string> keybindings to config.hpp DTO and YAML parser
+Connect to org.a11y.atspi.DeviceEventController and call RegisterKeystrokeListener synchronously
+Implement the DBus callback logic to match keycodes against active app config and execute commands
 
 * todo
 ** general
@@ -20,7 +24,6 @@ AT-SPI Watchdog / CPR mechanism (detect dbus crash and aggressive restart)
 Figure out braille support
 
 ** atspi
-Figure out how to override key inputs (e.g. hitting p in firefox navigates to next paragraph)
 Implement an Evdev Keylogger Fallback (because Wayland will inevitably betray us)
 
 ** wayland tragedy

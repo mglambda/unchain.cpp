@@ -1,8 +1,7 @@
 #pragma once
-
+#include "commands.hpp"
 #include "oatpp/core/Types.hpp"
 #include "oatpp/core/macro/codegen.hpp"
-
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
