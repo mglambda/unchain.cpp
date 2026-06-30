@@ -22,7 +22,8 @@ struct FocusCacheItem {
 };
 
 struct State {
-    enum class PollIndex : size_t { Libei = 0, SessionBus = 1, AtSpiBus = 2 };
+enum class PollIndex : size_t { Libei = 0, SessionBus = 1, AtSpiBus = 2, AtSpiQueryBus = 3 };	
+
 
     explicit State(Concurrent::Queue<Event>& queue);
     State(const State&) = delete;
@@ -34,15 +35,14 @@ struct State {
     auto get_bounding_box(const AtSpiPath& target)
         -> std::optional<BoundingBox>;
     auto wait_for_device() -> void;
-    std::array<struct pollfd, 3> get_poll_fds() const;
+    std::array<struct pollfd, 4> get_poll_fds() const;
 
-    // --- The Ring Buffer Implementation ---
-    // Reads the element currently at the head of the ring
+
+
     [[nodiscard]]
     auto get_current_focus() const -> std::optional<AtSpiPath>;
 
-    // Inserts without shifting. If we haven't hit 10 items, just push.
-    // If we have, wrap around and overwrite the oldest item.
+
     auto update_focus(AtSpiPath new_focus) -> void;
     [[nodiscard]]
     auto is_recently_focused(const std::string& path) const -> bool;

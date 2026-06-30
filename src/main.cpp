@@ -60,7 +60,6 @@ auto setup_logging() -> void {
         "/tmp/unchain.speech.jsonl. The void is listening.");
 }
 
-
 auto setup_server(Concurrent::Queue<Unchain::Event>& event_queue) -> void {
     SPDLOG_INFO(
         "Spawning HTTP server thread. Abandon all hope, ye who enter here.");
@@ -258,7 +257,7 @@ auto main() -> int {
         setup_server(event_queue);
         // This spins up the context, steals the AT-SPI address, and links
         // everything
-Unchain::State state(event_queue);		
+        Unchain::State state(event_queue);
 
         // Block until GNOME / Niri actually grants us a virtual device
         state.wait_for_device();
@@ -273,8 +272,7 @@ Unchain::State state(event_queue);
                 event_dispatch(state, *event);
             }
 
-            // Get the live array of file descriptors (Libei, SessionBus,
-            // AtSpiBus)
+            // Get the live array of file descriptors
             auto fds = state.get_poll_fds();
 
             // Block infinitely until someone yells on a socket
@@ -295,47 +293,54 @@ Unchain::State state(event_queue);
             short atspi_revents =
                 fds[static_cast<size_t>(Unchain::State::PollIndex::AtSpiBus)]
                     .revents;
+            short query_revents =
+                fds[static_cast<size_t>(
+                        Unchain::State::PollIndex::AtSpiQueryBus)]
+                    .revents;
 
             // --- 1. Handle Libei Events ---
             if (libei_revents & POLLIN) {
-                // Actually read the socket so Wayland doesn't deadlock us
                 ei_dispatch(state.ei_ctx);
-
-                // Drain the event queue silently like a civilized program
-                while (auto event = ei_get_event(state.ei_ctx)) {
-                    // Do absolutely nothing with it. Throw it in the trash
-                    // where it belongs, just like our hopes for a stable
-                    // desktop.
-                    ei_event_unref(event);
+                while (auto ei_ev = ei_get_event(state.ei_ctx)) {
+                    ei_event_unref(ei_ev);
                 }
             }
 
             // --- 2. Handle Session Bus Events (The Portal Dance residuals) ---
             if (session_revents & POLLIN) {
-                // Drain any incoming garbage on the main user bus silently
                 while (sd_bus_process(state.session_bus, nullptr) > 0) {
-                    // Intentionally left blank. Just draining the swamp.
                 }
             }
 
-            // --- 3. Handle AT-SPI Bus Events (The Wiretap) ---
+            // --- 3. Handle AT-SPI Monitor Bus Events (The Wiretap) ---
             if (atspi_revents & POLLIN) {
                 int process_res;
-
-                // Systemd routes messages to our local filter callback directly
-                // from inside this loop
                 while ((process_res =
                             sd_bus_process(state.atspi_bus, nullptr)) > 0) {
-                    // We just let the bouncer do its job.
                 }
-
                 if (process_res < 0) {
                     SPDLOG_ERROR(
                         "sd_bus_process threw a catastrophic error: {}",
                         process_res);
                 }
             }
-        }
+
+            // --- 4. Handle AT-SPI Query Bus Events (The Keylogger RPC Trap)
+            // ---
+            if (query_revents & POLLIN) {
+                int process_res;
+                while ((process_res = sd_bus_process(state.atspi_bus_query,
+                                                     nullptr)) > 0) {
+                }
+                if (process_res < 0) {
+                    SPDLOG_ERROR(
+                        "Query bus sd_bus_process crashed. Keylogger is "
+                        "cooked: {}",
+                        process_res);
+                }
+            }
+        }  // end while (true)
+
     } catch (const std::exception& e) {
         SPDLOG_ERROR("Fatal termination: {}", e.what());
         return 1;
