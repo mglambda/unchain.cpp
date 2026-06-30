@@ -564,6 +564,21 @@ auto xdg_desktop_handshake(sd_bus* bus) -> int {
 // the config manager boots, and the TTS binds to both of them.
 State::State(Concurrent::Queue<Event>& queue)
     : event_queue_(queue), config_manager(), tts(queue, config_manager) {
+	// we do this here because config_manager is not available in the logging setup	
+auto telemetry = spdlog::get("speech");
+if (telemetry) {
+
+    if (config_manager.get_config()->telemetry_enabled.getValue(false)) {
+        // Let the void listen
+        telemetry->set_level(spdlog::level::info);
+        SPDLOG_DEBUG("Telemetry pipeline online. SSD lifespan is now decaying.");
+    } else {
+        // Gag the logger completely
+        telemetry->set_level(spdlog::level::off);
+        SPDLOG_DEBUG("Telemetry pipeline muted. Your SSD is safe for now.");
+    }
+}
+	
     // --- 1. Initialize libei ---
     ei_ctx = ei_new_sender(nullptr);
     if (!ei_ctx) throw std::runtime_error("Failed to allocate libei context.");
