@@ -1,4 +1,5 @@
 #include "atspi.hpp"
+#include <spdlog/spdlog.h>
 
 namespace Unchain {
 
