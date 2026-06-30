@@ -109,7 +109,7 @@ struct Server : public oatpp::web::server::api::ApiController {
     // Endpoint to update or insert a configuration payload
     ENDPOINT("POST", "/v1/config/update/{profile_key}", update_config_profile,
              PATH(String, profile_key),
-             BODY_DTO(Object<Unchain::Config>, config_dto)) {
+             BODY_DTO(Object<Unchain::ConfigDTO>, config_dto)) {
         SPDLOG_DEBUG("HTTP API: Request to update profile payload for: '{}'",
                      profile_key->c_str());
 

@@ -1,6 +1,4 @@
 * work-in-progress (WIP, limit 5)
-Figure out how to override key inputs (e.g. hitting p in firefox navigates to next paragraph)
-Define UnchainCommand string identifiers and build the CommandRegistry map in state.cpp
 Add std::unordered_map<std::string, std::string> keybindings to config.hpp DTO and YAML parser
 Connect to org.a11y.atspi.DeviceEventController and call RegisterKeystrokeListener synchronously
 Implement the DBus callback logic to match keycodes against active app config and execute commands
@@ -66,3 +64,5 @@ Single asterisk (org-mode) headings indicate canban columns (except this 'about 
 Log Rotation / Telemetry Janitor (auto-wipe /tmp JSON so we don't cook the SSD)
 Fix telemetry config option being ignored
 Fix config manager interface (adding runtime config)
+Figure out how to override key inputs (e.g. hitting p in firefox navigates to next paragraph)
+Define UnchainCommand string identifiers and build the CommandRegistry map in state.cpp

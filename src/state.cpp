@@ -1,5 +1,5 @@
-#include "atspi.hpp"
 #include "state.hpp"
+#include "atspi.hpp"
 #include <cstdlib>
 #include <iostream>
 #include <linux/input-event-codes.h>
@@ -188,7 +188,6 @@ auto atspi_handle_mouse_click(const MouseClickPayload& payload, State* state)
 
 #include <spdlog/fmt/fmt.h>
 
-
 // A microscopic helper to prevent UI quotes from violently destroying your JSON
 // dataset
 auto escape_json(const std::string& s) -> std::string {
@@ -210,7 +209,6 @@ auto escape_json(const std::string& s) -> std::string {
     }
     return result;
 }
-
 
 auto handle_focus_change(Unchain::State* state, Unchain::AtSpiPath new_focus)
     -> void {
@@ -243,7 +241,8 @@ auto handle_focus_change(Unchain::State* state, Unchain::AtSpiPath new_focus)
     }
 
     // 2. Pull the full dossier on this object
-    AtSpiIntel intel = atspi_interrogate_target(state->atspi_bus_query, new_focus);
+    AtSpiIntel intel =
+        atspi_interrogate_target(state->atspi_bus_query, new_focus);
 
     // 3. Filter out the absolute garbage layout containers
     if (intel.role == "frame" || intel.role == "application" ||
@@ -564,21 +563,22 @@ auto xdg_desktop_handshake(sd_bus* bus) -> int {
 // the config manager boots, and the TTS binds to both of them.
 State::State(Concurrent::Queue<Event>& queue)
     : event_queue_(queue), config_manager(), tts(queue, config_manager) {
-	// we do this here because config_manager is not available in the logging setup	
-auto telemetry = spdlog::get("speech");
-if (telemetry) {
-
-    if (config_manager.get_config().telemetry_enabled) {
-        // Let the void listen
-        telemetry->set_level(spdlog::level::info);
-        SPDLOG_DEBUG("Telemetry pipeline online. SSD lifespan is now decaying.");
-    } else {
-        // Gag the logger completely
-        telemetry->set_level(spdlog::level::off);
-        SPDLOG_DEBUG("Telemetry pipeline muted. Your SSD is safe for now.");
+    // we do this here because config_manager is not available in the logging
+    // setup
+    auto telemetry = spdlog::get("speech");
+    if (telemetry) {
+        if (config_manager.get_config().telemetry_enabled) {
+            // Let the void listen
+            telemetry->set_level(spdlog::level::info);
+            SPDLOG_DEBUG(
+                "Telemetry pipeline online. SSD lifespan is now decaying.");
+        } else {
+            // Gag the logger completely
+            telemetry->set_level(spdlog::level::off);
+            SPDLOG_DEBUG("Telemetry pipeline muted. Your SSD is safe for now.");
+        }
     }
-}
-	
+
     // --- 1. Initialize libei ---
     ei_ctx = ei_new_sender(nullptr);
     if (!ei_ctx) throw std::runtime_error("Failed to allocate libei context.");
@@ -912,6 +912,63 @@ auto State::update_focus(AtSpiPath new_focus) -> void {
 
     // Push the fresh navigation data with its birth certificate
     focus_cache.push_back(FocusCacheItem{std::move(new_focus), now});
+}
+
+auto State::dispatch_command(Command cmd) -> void {
+    // We stringify it for the telemetry/debug logs because
+    // staring at raw uint32_t values is a toxic way to live.
+    SPDLOG_DEBUG("Command Dispatcher received: {}", to_string(cmd));
+
+    switch (cmd) {
+        case Command::invalid:
+            SPDLOG_WARN("Dispatched an invalid command. The void stares back.");
+            break;
+
+        // --- Core System Control ---
+        case Command::core_screenreader_toggle:
+            SPDLOG_DEBUG(
+                "TODO: Toggle the screenreader entirely. (Let them have "
+                "silence)");
+            break;
+        case Command::core_mode_focus_toggle:
+            SPDLOG_DEBUG(
+                "TODO: Swap between focus and browse mode. (As if it matters)");
+            break;
+
+        // --- Structural Navigation ---
+        case Command::nav_button_next:
+            SPDLOG_DEBUG("TODO: Fire AT-SPI MatchRule for next Button.");
+            break;
+        case Command::nav_heading_next:
+            SPDLOG_DEBUG("TODO: Fire AT-SPI MatchRule for next Heading.");
+            break;
+        case Command::nav_paragraph_next:
+            SPDLOG_DEBUG("TODO: Fire AT-SPI MatchRule for next Paragraph.");
+            break;
+        case Command::nav_paragraph_prev:
+            SPDLOG_DEBUG(
+                "TODO: Fire AT-SPI MatchRule with invert=true for prev "
+                "Paragraph.");
+            break;
+
+        // --- TTS Control ---
+        case Command::tts_rate_decrease:
+            SPDLOG_DEBUG("TODO: Decrease TTS rate. (Slow down the misery)");
+            break;
+        case Command::tts_rate_increase:
+            SPDLOG_DEBUG("TODO: Increase TTS rate. (Speed run the suffering)");
+            break;
+        case Command::tts_stop:
+            SPDLOG_DEBUG("TODO: Stop TTS. (Finally, peace)");
+            break;
+
+        // If you hit this, you added an enum value but forgot to update the
+        // switch. Massive L.
+        default:
+            SPDLOG_ERROR(
+                "Unknown command dispatched. The simulation is broken.");
+            break;
+    }
 }
 
 }  // namespace Unchain

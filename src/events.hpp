@@ -55,7 +55,7 @@ struct SelectConfigCommand {
 // disk)
 struct UpdateConfigCommand {
     config_key_t profile_key;
-    oatpp::Object<Config> config_data;
+    oatpp::Object<ConfigDTO> config_data;
 };
 
 struct SaveConfigCommand {
