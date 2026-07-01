@@ -280,33 +280,52 @@ auto handle_focus_change(Unchain::State* state, Unchain::AtSpiPath new_focus)
     // 8. Speak
     state->tts.speak_fmt(Unchain::TTSPriority::TEXT, "{}", payload);
 }
-
 auto atspi_dispatch(sd_bus_message* m, void* userdata,
                     [[maybe_unused]] sd_bus_error* ret_error) -> int {
-    [[maybe_unused]] auto* state = static_cast<Unchain::State*>(userdata);
+    auto* state = static_cast<Unchain::State*>(userdata);
     const char* member = sd_bus_message_get_member(m);
     const char* interface = sd_bus_message_get_interface(m);
-    [[maybe_unused]] const char* path = sd_bus_message_get_path(m);
-    [[maybe_unused]] const char* sender = sd_bus_message_get_sender(m);
+    const char* path = sd_bus_message_get_path(m);
+    const char* sender = sd_bus_message_get_sender(m);
 
     if (!member || !interface) return 1;
 
     std::string member_str(member);
     std::string interface_str(interface);
 
-    // Legacy debug garbage
+    // Legacy debug garbage (Pushed onto AtSpiBus by older Orca versions)
     if (member_str == "GenerateMouseEvent") {
-        // ... (Keep your existing mouse code here) ...
+        int32_t x = 0;
+        int32_t y = 0;
+        const char* button_ptr = nullptr;
+        if (sd_bus_message_read(m, "iis", &x, &y, &button_ptr) >= 0) {
+            MouseClickPayload payload{
+                x, y, button_ptr ? std::string(button_ptr) : ""};
+            atspi_handle_mouse_click(payload, state);
+        }
     }
     // THE ORIGINAL TRAP: Explicit Focus events
     else if (interface_str == "org.a11y.atspi.Event.Focus" &&
              member_str == "Focus") {
-        // ... (Keep your existing focus code here) ...
+        if (sender && path) {
+            handle_focus_change(state, Unchain::AtSpiPath{sender, path});
+        }
     }
-    // THE GTK TRAP: StateChanged = "focused"
+    // THE GTK TRAP: StateChanged = "focused" (GTK does this instead of explicit Focus events)
     else if (interface_str == "org.a11y.atspi.Event.Object" &&
              member_str == "StateChanged") {
-        // ... (Keep your existing GTK focus code here) ...
+        const char* state_type = nullptr;
+        int32_t detail1 = 0;
+        int32_t detail2 = 0;
+        if (sd_bus_message_read(m, "sii", &state_type, &detail1, &detail2) >=
+            0) {
+            if (state_type && std::string(state_type) == "focused" &&
+                detail1 == 1) {
+                if (sender && path) {
+                    handle_focus_change(state, Unchain::AtSpiPath{sender, path});
+                }
+            }
+        }
     }
 
     return 1;
@@ -372,17 +391,23 @@ auto atspi_keylogger_dispatch(sd_bus_message* m, void* userdata,
     }
     return 0;
 }
+	
 auto atspi_register_keylogger(State* state) -> void {
-    SPDLOG_INFO("Injecting AT-SPI Keystroke Listener payload (with the correct GNOME signature)...");
+    SPDLOG_INFO(
+        "Injecting AT-SPI Keystroke Listener payload (with the correct GNOME "
+        "signature)...");
 
     sd_bus_error error = SD_BUS_ERROR_NULL;
     sd_bus_message* m = nullptr;
 
     // 1. MUST use the 2-way query bus
     if (sd_bus_message_new_method_call(
-            state->atspi_bus_query, &m, "org.a11y.atspi.Registry", "/org/a11y/atspi/registry/deviceeventcontroller",
-            "org.a11y.atspi.DeviceEventController", "RegisterKeystrokeListener") < 0) {
-        throw std::runtime_error("Failed to construct keylogger registration. Massive L.");
+            state->atspi_bus_query, &m, "org.a11y.atspi.Registry",
+            "/org/a11y/atspi/registry/deviceeventcontroller",
+            "org.a11y.atspi.DeviceEventController",
+            "RegisterKeystrokeListener") < 0) {
+        throw std::runtime_error(
+            "Failed to construct keylogger registration. Massive L.");
     }
 
     // 2. The Listener Object Path (o)
@@ -391,7 +416,7 @@ auto atspi_register_keylogger(State* state) -> void {
     // 3. The Keys Array a(iisi)
     sd_bus_message_open_container(m, 'a', "(iisi)");
     sd_bus_message_open_container(m, 'r', "iisi");
-    sd_bus_message_append(m, "i", static_cast<int32_t>(KEY_P)); 
+    sd_bus_message_append(m, "i", static_cast<int32_t>(KEY_P));
     sd_bus_message_append(m, "i", 0);
     sd_bus_message_append(m, "s", "");
     sd_bus_message_append(m, "i", 0);
@@ -399,32 +424,37 @@ auto atspi_register_keylogger(State* state) -> void {
     sd_bus_message_close_container(m);
 
     // 4. Keymask (u) - 0 means ignore modifiers
-    sd_bus_message_append(m, "u", 0u); 
-    
+    sd_bus_message_append(m, "u", 0u);
+
     // 5. Eventmask (u) - 1 = ATSPI_KEY_PRESSED
-    sd_bus_message_append(m, "u", 1u); 
+    sd_bus_message_append(m, "u", 1u);
 
     // 6. The Mode Struct (bbb) -> (synchronous, preemptive, global)
     // This is what caused the rejection. GNOME requires a struct of 3 booleans.
     sd_bus_message_open_container(m, 'r', "bbb");
-    sd_bus_message_append(m, "b", 1); // Synchronous (OS waits for us to reply)
-    sd_bus_message_append(m, "b", 1); // Preemptive (We are allowed to consume the key)
-    sd_bus_message_append(m, "b", 0); // Global (Leave at 0. Global X11 grabs fail on Wayland)
+    sd_bus_message_append(m, "b", 1);  // Synchronous (OS waits for us to reply)
+    sd_bus_message_append(m, "b",
+                          1);  // Preemptive (We are allowed to consume the key)
+    sd_bus_message_append(
+        m, "b", 0);  // Global (Leave at 0. Global X11 grabs fail on Wayland)
     sd_bus_message_close_container(m);
 
     if (sd_bus_call(state->atspi_bus_query, m, 0, &error, nullptr) < 0) {
         SPDLOG_ERROR("Keystroke Listener rejected: {}", error.message);
         sd_bus_error_free(&error);
         sd_bus_message_unref(m);
-        throw std::runtime_error("Keylogger registration failed. The void wins.");
+        throw std::runtime_error(
+            "Keylogger registration failed. The void wins.");
     }
 
     sd_bus_message_unref(m);
-    
+
     // 7. Plant the callback on the QUERY bus to catch the RPC calls
-    sd_bus_add_filter(state->atspi_bus_query, nullptr, atspi_keylogger_dispatch, state);
-    
-    SPDLOG_INFO("Keystroke Listener locked and loaded on the query bus. We are in.");
+    sd_bus_add_filter(state->atspi_bus_query, nullptr, atspi_keylogger_dispatch,
+                      state);
+
+    SPDLOG_INFO(
+        "Keystroke Listener locked and loaded on the query bus. We are in.");
 }
 
 // Phase 1: The Wiretap Subscription (The completely silent, local way)
